@@ -1,0 +1,9 @@
+{
+  "name": "fupan-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "复盘 — AI 交付的过程报告：当场生成、会话面板、飞书日报",
+  "scripts": {
+    "test": "node test/seam-a.js"
+  }
+}
