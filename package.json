@@ -5,5 +5,10 @@
   "description": "复盘 — AI 交付的过程报告：当场生成、会话面板、飞书日报",
   "scripts": {
     "test": "node test/seam-a.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
   }
 }
