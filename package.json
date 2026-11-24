@@ -4,7 +4,7 @@
   "private": true,
   "description": "复盘 — AI 交付的过程报告：当场生成、会话面板、飞书日报",
   "scripts": {
-    "test": "node test/seam-a.js"
+    "test": "node test/seam-a.js && node test/seam-a-list.js && node test/seam-c.js"
   },
   "dsh": {
     "bundle": {

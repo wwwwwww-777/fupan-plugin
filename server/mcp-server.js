@@ -1,15 +1,18 @@
 'use strict';
 /* 复盘 MCP server — 零依赖 stdio JSON-RPC（MCP: 换行分隔的 JSON-RPC 2.0）
-   工单01：save_report + 按日存储 + 校验 + 幂等 */
+   工单01：save_report + 按日存储 + 校验 + 幂等
+   工单03：list_reports（日期区间/会话过滤）+ 面板视图模型 */
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const readline = require('readline');
+const vm = require('./view-model');
 
 const DATA_DIR = process.env.FUPAN_DATA_DIR || path.join(os.homedir(), '.dsh-fupan');
 const REPORTS_DIR = path.join(DATA_DIR, 'reports');
 const STAGE_KEYS = ['understanding', 'investigation', 'options', 'decision', 'execution', 'iterations', 'verification', 'delivery'];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const SAVE_DESCRIPTION = [
   '【复盘·交付纪律】每次完成一次完整交付（修好 bug、交付模块、给出结论）时，必须调用本工具当场保存复盘报告。',
@@ -42,6 +45,22 @@ const SAVE_SCHEMA = {
     session: { type: 'string', description: '会话标识（若可知）' }
   },
   required: ['title', 'stages', 'provenance']
+};
+
+const LIST_DESCRIPTION = [
+  '【复盘·查询】按日期区间（from/to，YYYY-MM-DD，含端点）或会话标识（session，精确匹配）查询已保存的复盘报告。',
+  '无参数返回全部（新的在前，默认上限 200 条）。',
+  '返回双轨：reports 原始数组（供阅读）+ view_model 面板视图模型（按天分组、组内时间倒序、含承重段标记与方法论标签、内嵌完整报告）。'
+].join('');
+
+const LIST_SCHEMA = {
+  type: 'object',
+  properties: {
+    from: { type: 'string', description: '起始日期 YYYY-MM-DD（含）' },
+    to: { type: 'string', description: '结束日期 YYYY-MM-DD（含）' },
+    session: { type: 'string', description: '会话标识（精确匹配）' },
+    limit: { type: 'number', description: '返回上限，默认 200' }
+  }
 };
 
 function today() {
@@ -114,6 +133,35 @@ function handleSave(args) {
   return { content: [{ type: 'text', text: JSON.stringify({ ok: true, duplicate: false, id, date }) }] };
 }
 
+function loadReports(filters) {
+  if (!fs.existsSync(REPORTS_DIR)) return [];
+  let dates = fs.readdirSync(REPORTS_DIR)
+    .filter(f => f.endsWith('.json'))
+    .map(f => f.slice(0, 10))
+    .filter(d => DATE_RE.test(d));
+  if (filters.from) dates = dates.filter(d => d >= filters.from);
+  if (filters.to) dates = dates.filter(d => d <= filters.to);
+  let out = [];
+  for (const d of dates) {
+    const day = loadDay(d);
+    for (const r of day.reports) out.push(Object.assign({ date: d }, r));
+  }
+  if (filters.session) out = out.filter(r => r.session === filters.session);
+  out.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  const limit = (typeof filters.limit === 'number' && filters.limit > 0) ? filters.limit : 200;
+  return out.slice(0, limit);
+}
+
+function handleList(args) {
+  const errs = [];
+  if (args.from !== undefined && !DATE_RE.test(String(args.from))) errs.push('from 须为 YYYY-MM-DD');
+  if (args.to !== undefined && !DATE_RE.test(String(args.to))) errs.push('to 须为 YYYY-MM-DD');
+  if (errs.length) return { isError: true, content: [{ type: 'text', text: '校验失败：' + errs.join('；') }] };
+  const reports = loadReports(args);
+  const viewModel = vm.buildViewModel(reports);
+  return { content: [{ type: 'text', text: JSON.stringify({ ok: true, count: reports.length, reports: reports, view_model: viewModel }) }] };
+}
+
 const rl = readline.createInterface({ input: process.stdin, terminal: false });
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
 
@@ -129,22 +177,25 @@ rl.on('line', (raw) => {
     return send({ jsonrpc: '2.0', id, result: {
       protocolVersion: (params && params.protocolVersion) || '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'fupan', version: '0.1.0' }
+      serverInfo: { name: 'fupan', version: '0.2.0' }
     } });
   }
   if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
   if (method === 'tools/list') {
-    return send({ jsonrpc: '2.0', id, result: { tools: [{ name: 'save_report', description: SAVE_DESCRIPTION, inputSchema: SAVE_SCHEMA }] } });
+    return send({ jsonrpc: '2.0', id, result: { tools: [
+      { name: 'save_report', description: SAVE_DESCRIPTION, inputSchema: SAVE_SCHEMA },
+      { name: 'list_reports', description: LIST_DESCRIPTION, inputSchema: LIST_SCHEMA }
+    ] } });
   }
   if (method === 'tools/call') {
     const name = params && params.name;
-    if (name !== 'save_report') {
-      return send({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: '未知工具：' + name }] } });
-    }
     try {
-      return send({ jsonrpc: '2.0', id, result: handleSave((params && params.arguments) || {}) });
+      const args = (params && params.arguments) || {};
+      if (name === 'save_report') return send({ jsonrpc: '2.0', id, result: handleSave(args) });
+      if (name === 'list_reports') return send({ jsonrpc: '2.0', id, result: handleList(args) });
+      return send({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: '未知工具：' + name }] } });
     } catch (e) {
-      return send({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: '存储失败：' + e.message }] } });
+      return send({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: '处理失败：' + e.message }] } });
     }
   }
   return send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found: ' + method } });
