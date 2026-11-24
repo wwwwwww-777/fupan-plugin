@@ -89,6 +89,52 @@ function feishuSign(secret, timestamp) {
   return crypto.createHmac('sha256', stringToSign).update('').digest('base64');
 }
 
+// ---- 飞书企业自建应用推送（照抄 tech-intel briefing/feishu-app.ts：token → 群发现 → interactive 卡片）----
+const APP_BASE = process.env.FUPAN_FEISHU_BASE || 'https://open.feishu.cn';
+
+async function appJson(method, url, body, headers) {
+  const res = await fetch(url, {
+    method: method,
+    headers: Object.assign({ 'content-type': 'application/json' }, headers || {}),
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(15000),
+  });
+  let data = {};
+  try { data = await res.json(); } catch { /* 非 JSON 响应 */ }
+  return { status: res.status, data: data };
+}
+
+async function postFeishuApp(appId, appSecret, chatIdOpt, title, markdown) {
+  let lastErr = '';
+  for (let attempt = 0; attempt < 2; attempt++) {  // 5xx/网络错重试一次；4xx 不重试
+    try {
+      const t = await appJson('POST', APP_BASE + '/open-apis/auth/v3/tenant_access_token/internal', { app_id: appId, app_secret: appSecret });
+      if (t.data.code !== 0 || typeof t.data.tenant_access_token !== 'string') throw new Error('token error: ' + t.data.code + ' ' + (t.data.msg || ''));
+      const token = t.data.tenant_access_token;
+      let chatId = chatIdOpt;
+      if (!chatId) {
+        const c = await appJson('GET', APP_BASE + '/open-apis/im/v1/chats?page_size=20', undefined, { authorization: 'Bearer ' + token });
+        const items = (c.data.data && c.data.data.items) || [];
+        const first = items.find(x => typeof x.chat_id === 'string');
+        if (!first) throw new Error('机器人未加入任何群聊：请把机器人加入一个群，或配置 FUPAN_FEISHU_CHAT_ID');
+        chatId = first.chat_id;
+      }
+      const card = {
+        config: { wide_screen_mode: true },
+        header: { title: { tag: 'plain_text', content: title }, template: 'blue' },
+        elements: [{ tag: 'markdown', content: markdown }]
+      };
+      const s = await appJson('POST', APP_BASE + '/open-apis/im/v1/messages?receive_id_type=chat_id',
+        { receive_id: chatId, msg_type: 'interactive', content: JSON.stringify(card) },
+        { authorization: 'Bearer ' + token });
+      if (s.status < 400 && s.data.code === 0) return { ok: true, chatId: chatId };
+      lastErr = 'HTTP ' + s.status + (s.data.code !== undefined ? ' feishu ' + s.data.code + ': ' + (s.data.msg || '') : '');
+      if (s.status < 500) return { ok: false, error: lastErr };
+    } catch (err) { lastErr = err && err.message ? err.message : String(err); }
+  }
+  return { ok: false, error: lastErr };
+}
+
 async function postWebhook(url, markdown, secret) {
   const body = { msg_type: 'markdown', content: { markdown: { content: markdown } } };
   if (secret) {
@@ -121,6 +167,9 @@ async function main() {
   const dataDir = args.dataDir || process.env.FUPAN_DATA_DIR || path.join(os.homedir(), '.dsh-fupan');
   const webhook = args.webhook || process.env.FUPAN_WEBHOOK_URL || process.env.FEISHU_WEBHOOK_URL;
   const secret = args.secret || process.env.FEISHU_SECRET;
+  const appId = process.env.FEISHU_APP_ID;
+  const appSecret = process.env.FEISHU_APP_SECRET;
+  const chatIdOpt = process.env.FUPAN_FEISHU_CHAT_ID || process.env.FEISHU_CHAT_ID;
 
   let day = null;
   try { day = JSON.parse(fs.readFileSync(path.join(dataDir, 'reports', date + '.json'), 'utf8')); } catch { /* 无当日文件 */ }
@@ -131,12 +180,19 @@ async function main() {
   }
 
   const markdown = renderDigest(date, reports);
-  if (args.dryRun || !webhook) {
+  const hasChannel = Boolean(webhook || (appId && appSecret));
+  if (args.dryRun || !hasChannel) {
     console.log(markdown);
-    console.log(JSON.stringify({ ok: true, posted: false, date: date, count: reports.length, dryRun: true }));
-    return;
+    if (args.dryRun) {
+      console.log(JSON.stringify({ ok: true, posted: false, date: date, count: reports.length, dryRun: true }));
+      return;
+    }
+    console.log(JSON.stringify({ ok: false, posted: false, date: date, count: reports.length, error: 'no-push-channel' }));
+    process.exit(1);
   }
-  const result = await postWebhook(webhook, markdown, secret);
+  let result;
+  if (webhook) result = await postWebhook(webhook, markdown, secret);
+  else result = await postFeishuApp(appId, appSecret, chatIdOpt, '复盘日报 ' + date, markdown);
   console.log(JSON.stringify(Object.assign({ date: date, count: reports.length }, result)));
   if (!result.ok) process.exit(1);
 }

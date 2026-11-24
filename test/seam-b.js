@@ -10,9 +10,9 @@ const os = require('os');
 const DIGEST = path.join(__dirname, '..', 'digest', 'digest.js');
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-b-'));
 
-function runDigest(args) {
+function runDigest(args, extraEnv) {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [DIGEST, '--data-dir', DATA].concat(args), { env: process.env });
+    const p = spawn(process.execPath, [DIGEST, '--data-dir', DATA].concat(args), { env: Object.assign({}, process.env, extraEnv || {}) });
     let out = '', err = '';
     p.stdout.on('data', d => out += d);
     p.stderr.on('data', d => err += d);
@@ -99,7 +99,56 @@ function runDigest(args) {
   assert.strictEqual(r4.code, 1, '失败退出码 1');
   passed++;
 
+  // 7. App API 通道：stub 模拟 open.feishu.cn（token → 群发现 → 发卡片）
+  const appHits = { token: 0, chats: 0, messages: [] };
+  const appStub = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', d => body += d);
+    req.on('end', () => {
+      const send = (obj) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (req.url.startsWith('/open-apis/auth/v3/tenant_access_token/internal')) { appHits.token++; send({ code: 0, tenant_access_token: 'tok123' }); }
+      else if (req.url.startsWith('/open-apis/im/v1/chats')) { appHits.chats++; send({ code: 0, data: { items: [{ chat_id: 'oc_discovered' }] } }); }
+      else if (req.url.startsWith('/open-apis/im/v1/messages')) { appHits.messages.push(body); send({ code: 0 }); }
+      else send({ code: 404 });
+    });
+  });
+  await new Promise(r => appStub.listen(0, '127.0.0.1', r));
+  const appPort = appStub.address().port;
+  const r5 = await runDigest(['--date', '2026-01-20'], {
+    FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + appPort,
+    FEISHU_APP_ID: 'test_app', FEISHU_APP_SECRET: 'test_sec',
+    FUPAN_WEBHOOK_URL: '', FEISHU_WEBHOOK_URL: ''
+  });
+  assert.strictEqual(r5.code, 0, 'app 通道退出 0: ' + r5.out + r5.err);
+  assert.strictEqual(appHits.token, 1, 'token 请求一次');
+  assert.strictEqual(appHits.chats, 1, '群发现一次');
+  assert.strictEqual(appHits.messages.length, 1, '发消息一次');
+  const msg = JSON.parse(appHits.messages[0]);
+  assert.strictEqual(msg.receive_id, 'oc_discovered', '自动发现的群');
+  assert.strictEqual(msg.msg_type, 'interactive', 'interactive 卡片');
+  const card = JSON.parse(msg.content);
+  assert.strictEqual(card.header.title.content, '复盘日报 2026-01-20', '卡片标题');
+  assert.ok(card.elements[0].content.includes('甲交付：查询闭环'), '卡片含日报正文');
+  const j5 = JSON.parse(r5.out.trim().split('\n').pop());
+  assert.strictEqual(j5.ok, true);
+  passed++;
+
+  // 8. 显式 chat_id：跳过群发现
+  const r6 = await runDigest(['--date', '2026-01-20'], {
+    FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + appPort,
+    FEISHU_APP_ID: 'test_app', FEISHU_APP_SECRET: 'test_sec',
+    FUPAN_FEISHU_CHAT_ID: 'oc_fixed',
+    FUPAN_WEBHOOK_URL: '', FEISHU_WEBHOOK_URL: ''
+  });
+  assert.strictEqual(r6.code, 0);
+  assert.strictEqual(appHits.chats, 1, '未再次群发现');
+  const msg6 = JSON.parse(appHits.messages[appHits.messages.length - 1]);
+  assert.strictEqual(msg6.receive_id, 'oc_fixed', '用显式 chat_id');
+  passed++;
+
+  appStub.close();
+
   stub.close();
-  console.log('SEAM B: ' + passed + '/6 PASS');
+  console.log('SEAM B: ' + passed + '/8 PASS');
   process.exit(0);
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });
