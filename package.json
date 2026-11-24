@@ -9,7 +9,7 @@
     "./client": "./lib/client.js"
   },
   "scripts": {
-    "test": "node test/seam-a.js && node test/seam-a-list.js && node test/seam-c.js"
+    "test": "node test/seam-a.js && node test/seam-a-list.js && node test/seam-c.js && node test/seam-b.js"
   },
   "dsh": {
     "bundle": {
