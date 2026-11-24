@@ -1,14 +1,23 @@
 {
   "name": "fupan-plugin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "复盘 — AI 交付的过程报告：当场生成、会话面板、飞书日报",
+  "main": "lib/host.mjs",
+  "exports": {
+    ".": "./lib/host.mjs",
+    "./client": "./lib/client.js"
+  },
   "scripts": {
     "test": "node test/seam-a.js && node test/seam-a-list.js && node test/seam-c.js"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": []
     }
   }
 }

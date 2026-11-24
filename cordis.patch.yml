@@ -1,6 +1,9 @@
-# fupan bundle patch: 挂载复盘 MCP server（save_report / list_reports）。
-# 经随包发布的 dsh-mcp-client 走 stdio。cwd 指向源码目录（开发机路径；
-# 评委可移植性在工单08解决）。
+# fupan bundle patch: 两行 insert。
+# 1) fupan-mcp — 挂载复盘 MCP server（save_report / list_reports），
+#    经随包发布的 dsh-mcp-client 走 stdio。cwd 指向源码目录（开发机路径；
+#    评委可移植性在工单08解决）。
+# 2) fupan-panel-host — 本包宿主半（lib/host.mjs），在 webServer 上注册
+#    /fupan-panel/* 环回 HTTP API，供浏览器面板轮询。
 - insert:
     - id: fupan-mcp
       name: "@deepseek-ai/dsh-mcp-client"
@@ -12,3 +15,6 @@
           - "server/mcp-server.js"
         cwd: "D:\\dsh\\fupan-plugin"
         failOnStartupError: false
+    - id: fupan-panel-host
+      name: "fupan-plugin"
+      config: {}
