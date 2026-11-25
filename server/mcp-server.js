@@ -11,12 +11,13 @@ const vm = require('./view-model');
 
 const DATA_DIR = process.env.FUPAN_DATA_DIR || path.join(os.homedir(), '.dsh-fupan');
 const REPORTS_DIR = path.join(DATA_DIR, 'reports');
-const STAGE_KEYS = ['understanding', 'investigation', 'options', 'decision', 'execution', 'iterations', 'verification', 'delivery'];
+const STAGE_KEYS = ['what', 'how', 'why', 'verify'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const SAVE_DESCRIPTION = [
   '【复盘·交付纪律】每次完成一次完整交付（修好 bug、交付模块、给出结论）时，必须调用本工具当场保存复盘报告。',
-  '八阶段按实际承重填写、不必俱全；试错与转折(iterations) 是灵魂段，应给最大篇幅。',
+  '复盘的对象是交付物本身：讲清这个交付物是什么、怎么工作、为什么这样设计、怎么验证——四问按实际承重填写、不必俱全；why（为什么这样设计）通常是承重段。',
+  '写作纪律（写给「会用电脑但不搞开发」的读者）：术语第一次出现就用一句话白话解释；跟着一次真实使用从头到尾讲数据流；每个设计选择必须带「没选什么、为什么不选」——没有对比的"为什么"是空话。',
   '每份报告必须注明出处 provenance（链回对话轮次，如"用户某消息起的 8 轮对话"）。',
   '保存成功后：若当前会话有 gbrain 的 capture 工具可用，请顺手把同一份复盘（含出处）capture 进 gbrain；不可用则跳过。'
 ].join('');
@@ -27,19 +28,15 @@ const SAVE_SCHEMA = {
     title: { type: 'string', description: '交付标题（一句话说清交付了什么）' },
     stages: {
       type: 'object',
-      description: '八阶段内容，按实际承重填写、不必俱全',
+      description: '四问内容，按实际承重填写、不必俱全',
       properties: {
-        understanding: { type: 'string', description: '理解：需求真正是什么，边界与约束' },
-        investigation: { type: 'string', description: '侦查：读了什么/跑了什么/查了什么' },
-        options: { type: 'string', description: '方案生成：候选路径与对比' },
-        decision: { type: 'string', description: '决策：选了 X 否决了 Y，为什么（承重节点）' },
-        execution: { type: 'string', description: '执行：实际改了什么、写了什么' },
-        iterations: { type: 'string', description: '试错与转折：哪里报错/怎么诊断/放弃过什么（灵魂段）' },
-        verification: { type: 'string', description: '验证：凭什么说它对了' },
-        delivery: { type: 'string', description: '交付：最终成果与遗留不确定' }
+        what: { type: 'string', description: '是什么：一句话说清交付物 + 用户从哪里看到/用到它' },
+        how: { type: 'string', description: '怎么工作：跟着一次真实使用从头到尾走一遍数据流，术语即用即释' },
+        why: { type: 'string', description: '为什么这样设计：关键设计选择，每条带「没选什么、为什么不选」（承重段）' },
+        verify: { type: 'string', description: '怎么验证：凭什么说它是好的' }
       }
     },
-    load_bearing: { type: 'array', items: { type: 'string' }, description: '承重阶段标记（八阶段键名子集）' },
+    load_bearing: { type: 'array', items: { type: 'string' }, description: '承重段标记（四问键名子集）' },
     provenance: { type: 'string', description: '出处：链回对话轮次的描述' },
     methodology_tags: { type: 'array', items: { type: 'string' }, description: '可选方法论标签（供日报聚类）' },
     session: { type: 'string', description: '会话标识（若可知）' }
@@ -103,7 +100,7 @@ function validateReport(args, errs) {
       if (v) { stages[k] = v; nonEmpty++; }
     }
   }
-  if (nonEmpty === 0) errs.push('八阶段内容至少填一段（stages）');
+  if (nonEmpty === 0) errs.push('四问内容至少填一段（stages: what/how/why/verify）');
   const provenance = typeof args.provenance === 'string' ? args.provenance.trim() : '';
   if (!provenance) errs.push('缺出处 provenance（链回对话轮次）');
   const loadBearing = Array.isArray(args.load_bearing) ? args.load_bearing.filter(x => STAGE_KEYS.includes(x)) : [];

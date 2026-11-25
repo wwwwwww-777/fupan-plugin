@@ -57,9 +57,9 @@ const body = (r) => JSON.parse(r.result.content[0].text);
   passed++;
 
   // 2. 造数据：2 份 alpha 会话 + 1 份 beta 会话
-  await save(s, { title: 'alpha 交付一', stages: { decision: 'A' }, provenance: 'p1', session: 'sess-alpha', methodology_tags: ['聚类x'], load_bearing: ['decision'] });
-  await save(s, { title: 'alpha 交付二', stages: { iterations: 'B' }, provenance: 'p2', session: 'sess-alpha', methodology_tags: ['聚类y'] });
-  await save(s, { title: 'beta 交付', stages: { verification: 'C' }, provenance: 'p3', session: 'sess-beta' });
+  await save(s, { title: 'alpha 交付一', stages: { why: 'A' }, provenance: 'p1', session: 'sess-alpha', methodology_tags: ['聚类x'], load_bearing: ['decision'] });
+  await save(s, { title: 'alpha 交付二', stages: { how: 'B' }, provenance: 'p2', session: 'sess-alpha', methodology_tags: ['聚类y'] });
+  await save(s, { title: 'beta 交付', stages: { verify: 'C' }, provenance: 'p3', session: 'sess-beta' });
 
   // 3. 无过滤 → 3 条
   const all = body(await list(s, {}));
@@ -83,7 +83,7 @@ const body = (r) => JSON.parse(r.result.content[0].text);
   // 6. 种子历史数据（直接写 day 文件），跨日区间过滤
   fs.writeFileSync(path.join(DATA, 'reports', '2026-01-15.json'), JSON.stringify({
     date: '2026-01-15',
-    reports: [{ id: '2026-01-15_seed01', hash: 'seed01', title: '种子交付（历史）', stages: { decision: 'x' }, load_bearing: ['decision'], provenance: 'fixture', methodology_tags: ['种子'], session: 'seed', created_at: '2026-01-15T10:00:00.000Z' }]
+    reports: [{ id: '2026-01-15_seed01', hash: 'seed01', title: '种子交付（历史）', stages: { why: 'x' }, load_bearing: ['why'], provenance: 'fixture', methodology_tags: ['种子'], session: 'seed', created_at: '2026-01-15T10:00:00.000Z' }]
   }));
   const jan = body(await list(s, { from: '2026-01-01', to: '2026-01-31' }));
   assert.strictEqual(jan.count, 1);

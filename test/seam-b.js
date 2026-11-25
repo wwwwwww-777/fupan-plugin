@@ -43,11 +43,11 @@ function runDigest(args, extraEnv) {
     date: '2026-01-20',
     reports: [
       { id: '2026-01-20_a1', title: '甲交付：查询闭环', created_at: '2026-01-20T10:32:00.000Z', methodology_tags: ['聚类A', '聚类B'], load_bearing: ['decision', 'iterations'],
-        stages: { execution: '第一行做法\n第二行做法\n第三行做法\n第四行不该出现', decision: '选了纯函数方案，因为可测可复用' } },
+        stages: { what: '查询闭环工具', how: '第一行做法\n第二行做法\n第三行做法\n第四行不该出现', why: '选了纯函数方案，因为可测可复用' } },
       { id: '2026-01-20_b2', title: '乙交付：面板落地', created_at: '2026-01-20T09:15:00.000Z', methodology_tags: ['聚类A'], load_bearing: ['decision'],
-        stages: { execution: '照抄生产实例', decision: '选头部座位' } },
+        stages: { how: '照抄生产实例', why: '选头部座位' } },
       { id: '2026-01-20_c3', title: '丙交付：无标签交付', created_at: '2026-01-20T08:00:00.000Z', methodology_tags: [], load_bearing: ['verification'],
-        stages: { verification: '测试全绿' } }
+        stages: { verify: '测试全绿' } }
     ]
   }));
 
@@ -65,18 +65,18 @@ function runDigest(args, extraEnv) {
   assert.ok(md.includes('复盘日报 2026-01-20'), '含日期');
   assert.ok(md.includes('3 件交付'), '含数量');
   for (const t of ['甲交付：查询闭环', '乙交付：面板落地', '丙交付：无标签交付']) assert.ok(md.includes(t), '含标题 ' + t);
-  assert.ok(md.includes('目标：甲交付：查询闭环'), '目标一句话');
+  assert.ok(md.includes('是什么：查询闭环工具'), '是什么一句话');
   assert.ok(md.includes('· 第一行做法') && md.includes('· 第三行做法'), '做法三行');
   assert.ok(!md.includes('第四行不该出现'), '做法只取三行');
-  assert.ok(md.includes('决策：选了纯函数方案'), '关键决策一条');
+  assert.ok(md.includes('设计：选了纯函数方案'), '关键设计一条');
   passed++;
 
   // 3. 方法论聚类：聚类A 含两件（共现），r1 同时出现在聚类A 与聚类B，未归类含 r3
   assert.ok(md.includes('▍聚类A（2）'), '聚类A 两条');
   assert.ok(md.includes('▍聚类B（1）'), '聚类B 一条');
   assert.ok(md.includes('▍未归类（1）'), '未归类一条');
-  const occurrences = md.split('甲交付：查询闭环').length - 1;
-  assert.strictEqual(occurrences, 4, 'r1 双标签共现：出现于两个组，每组标题行+目标行各一次，共 4 处');
+  const occurrences = md.split('查询闭环').length - 1;
+  assert.strictEqual(occurrences, 4, 'r1 双标签共现：两个组的标题行各一次 + 是什么行各一次 = 4 处');
   passed++;
 
   // 4. 无交付日 → 静默不推送

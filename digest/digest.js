@@ -10,8 +10,7 @@ const os = require('os');
 const crypto = require('crypto');
 
 const STAGE_LABELS = {
-  understanding: '理解', investigation: '侦查', options: '方案生成', decision: '决策',
-  execution: '执行', iterations: '试错与转折', verification: '验证', delivery: '交付'
+  what: '是什么', how: '怎么工作', why: '为什么这样设计', verify: '怎么验证'
 };
 const LINE_MAX = 60;
 
@@ -73,11 +72,12 @@ function renderDigest(date, reports) {
     for (const r of items) {
       const lb = (r.load_bearing || []).map(k => STAGE_LABELS[k] || k).join('、');
       lines.push('**' + hhmm(r.created_at) + ' ' + r.title + '**' + (lb ? '〔承重：' + lb + '〕' : ''));
-      lines.push('目标：' + r.title);
-      const how = firstLines(r.stages && (r.stages.execution || r.stages.investigation), 3);
+      const what = firstLines(r.stages && r.stages.what, 1)[0];
+      if (what) lines.push('是什么：' + what);
+      const how = firstLines(r.stages && r.stages.how, 3);
       for (const h of how) lines.push('· ' + h);
-      const dec = firstLines(r.stages && r.stages.decision, 1)[0];
-      if (dec) lines.push('决策：' + dec);
+      const why = firstLines(r.stages && r.stages.why, 1)[0];
+      if (why) lines.push('设计：' + why);
       lines.push('');
     }
   }
