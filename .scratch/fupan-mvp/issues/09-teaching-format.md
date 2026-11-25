@@ -4,11 +4,13 @@
 
 **Blocked by:** None（基于已完成的 01-08；需求出自用户六轮反馈：对象错了+每部分看不懂想干什么）
 
-**Status:** ready-for-agent
+**Status:** ready-for-human（待用户验收）
 
-- [ ] STAGE_KEYS 换四问（what/how/why/verify），校验规则与工具描述同步新写作纪律
-- [ ] 面板 / 日报 / 视图模型渲染四问
-- [ ] 四套测试更新后全绿
-- [ ] 存量重写为 8 份新格式报告（经真实 mcp__fupan__save_report 调用）
-- [ ] 旧格式存储文件存档（不删除）
-- [ ] README / CONTEXT.md 术语表 / 演示样例同步
+- [x] STAGE_KEYS 换四问（what/how/why/verify），校验规则与工具描述同步新写作纪律（why 通常承重；「没选什么」必须写）
+- [x] 面板 / 日报 / 视图模型渲染四问（digest 每件渲染：是什么一句 + 怎么工作三行 + 关键设计一条，原 目标/决策 退役）
+- [x] 四套测试更新后全绿：A 8/8 + A(list) 8/8 + C 8 + B 8/8 = 32 断言（含一处共现断言修正——是什么行不再重复标题，渲染正确纯预期错，老教训再现）
+- [x] 存量重写 9 份（工单01-08 + 工单09 自身）经真实 mcp__fupan__save_report 调用，无一拒收（id 2026-11-25_44abcd39…b221cdb6，gongdan09 已 capture 进 gbrain rev 42dfac3b）
+- [x] 旧格式存储文件存档：~/.dsh-fupan/reports-archive/2026-11-24-eight-stage-v1.json（8 份八阶段报告，不删除）。**教训：首次用 bash $USERPROFILE 反斜杠路径做 mv 静默失败（glob 不展开、[ -f ] 恒假、零报错），当时 API 只显示 1 件是 6h 窗口遮挡造成的假象；经 list_reports count=18 异常发现，改用 node renameSync 补齐——Windows 路径操作一律走 node，不走 bash 变量拼接**
+- [x] README / CONTEXT.md 术语表（八阶段→四问结构）/ docs/demo/sample-report.md 同步；v0.4.0
+
+**附注：** 2026-11-25 凌晨有一份自然流入的旧格式报告（lab6 交付，别的会话保存）——面板按新键渲染不显示其分段属预期降级；保留原样（真实用户数据，不动）。今晚 21:00 日报将包含今日 10 件。
