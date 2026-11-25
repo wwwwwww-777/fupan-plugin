@@ -39,7 +39,7 @@ const SAVE_SCHEMA = {
     load_bearing: { type: 'array', items: { type: 'string' }, description: '承重段标记（四问键名子集）' },
     provenance: { type: 'string', description: '出处：链回对话轮次的描述' },
     methodology_tags: { type: 'array', items: { type: 'string' }, description: '可选方法论标签（供日报聚类）' },
-    session: { type: 'string', description: '会话标识（若可知）' }
+    session: { type: 'string', description: '会话标识：填当前对话的真实会话 id（shell 环境变量 DSH_SESSION_ID 的值）——面板按它只显示本对话的交付；子代理代存时传原对话的 id' }
   },
   required: ['title', 'stages', 'provenance']
 };
