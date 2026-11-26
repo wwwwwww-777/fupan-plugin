@@ -1,4 +1,0 @@
-const { execFileSync } = require('child_process');
-execFileSync('git', ['add', '-A'], { cwd: 'D:/dsh/fupan-plugin', stdio: 'inherit' });
-execFileSync('git', ['commit', '-m', "fix: 数据安全 + 日报内容质量 + 面板重写（v0.5.0）\n\n- 存储：损坏日文件隔离保留（*.corrupt-<ts>）不再静默覆盖；写入原子化（tmp+rename）\n- 兼容：旧八阶段报告原样保留+警告；面板/日报统一中文标签（标签表唯一来源 view-model.js，随响应下发）\n- MCP：serverInfo.version 与 package.json 同步；通知不回包；protocolVersion 白名单；session 缺省 DSH_SESSION_ID 兜底\n- 日报：三段式（概览/明细/方法索引），每件交付只出现一次；--max-chars 截断；无通道不灌 stdout；飞书凭据外置 feishu.env\n- 面板：--dsw-* 主题 token、遮罩改兄弟节点修复发灰、卡片折叠/复制 Markdown、会话失败关闭、可见时轮询+指数退避、删调试串\n- 宿主 API：同源 Origin 校验、skipped 计数、ping v3\n- 测试：五条缝 72 断言（seam-a 21 / seam-a-list 10 / seam-c 8 / seam-d 13 新增 / seam-b 20 重写）"], { cwd: 'D:/dsh/fupan-plugin', stdio: 'inherit' });
-execFileSync('git', ['log', '--oneline', '-3'], { cwd: 'D:/dsh/fupan-plugin', stdio: 'inherit' });
