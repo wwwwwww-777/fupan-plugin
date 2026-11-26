@@ -1,112 +1,127 @@
 'use strict';
-/* 缝 A：MCP 协议边界 — spawn 真实 server 子进程，走真实 JSON-RPC */
+/* 缝 A：save_report → 按日存储。真实子进程 + stdio JSON-RPC。 */
 const { spawn } = require('child_process');
-const assert = require('assert');
 const fs = require('fs');
-const path = require('path');
 const os = require('os');
+const path = require('path');
+const assert = require('assert');
 
 const SERVER = path.join(__dirname, '..', 'server', 'mcp-server.js');
-const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-a-'));
+const PKG = require('../package.json');
+const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-a-'));
+const SESSION = 'session-seam-a';
 
-function start() {
-  const child = spawn(process.execPath, [SERVER], { env: Object.assign({}, process.env, { FUPAN_DATA_DIR: DATA }) });
-  const pending = new Map();
-  let buf = '';
-  child.stdout.on('data', (d) => {
-    buf += d.toString();
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i).trim();
-      buf = buf.slice(i + 1);
-      if (!line) continue;
-      const msg = JSON.parse(line);
-      if (msg.id !== undefined && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
-    }
+const child = spawn(process.execPath, [SERVER], {
+  env: Object.assign({}, process.env, { FUPAN_DATA_DIR: DATA_DIR, DSH_SESSION_ID: SESSION }),
+  stdio: ['pipe', 'pipe', 'inherit']
+});
+
+let seq = 0;
+const pending = new Map();
+let orphans = 0; // 收到与任何 pending 都对不上的响应 → 说明服务器回了不该回的包
+let buf = '';
+child.stdout.on('data', (chunk) => {
+  buf += chunk.toString('utf8');
+  let idx;
+  while ((idx = buf.indexOf('\n')) >= 0) {
+    const line = buf.slice(0, idx);
+    buf = buf.slice(idx + 1);
+    if (!line.trim()) continue;
+    const msg = JSON.parse(line);
+    const settle = pending.get(msg.id);
+    if (settle) { pending.delete(msg.id); settle(msg); } else { orphans++; }
+  }
+});
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, (msg) => (msg.error ? reject(new Error(JSON.stringify(msg.error))) : resolve(msg.result)));
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params: params || {} }) + '\n');
   });
-  let nextId = 1;
-  const call = (method, params) => new Promise((resolve) => {
-    const id = nextId++;
-    pending.set(id, resolve);
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-  });
-  const notify = (method) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method }) + '\n');
-  return { child, call, notify };
+}
+const callTool = (name, args) => call('tools/call', { name, arguments: args });
+const readTool = (r) => JSON.parse(r.content[0].text);
+
+function todayStr() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+const dayFile = () => path.join(DATA_DIR, 'reports', todayStr() + '.json');
+
+async function main() {
+  let passed = 0;
+  const ok = (cond, label) => { assert.ok(cond, label); passed++; };
+
+  // -- initialize：版本一致性（v0.4 曾漂移到 0.2.0，回归测试）--
+  const init = await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'seam-a', version: '0' } });
+  ok(init.protocolVersion === '2025-06-18', '已知协议版本原样回显');
+  ok(init.serverInfo.version === PKG.version, 'serverInfo.version 与 package.json 一致（当前 ' + PKG.version + '）');
+  const init2 = await call('initialize', { protocolVersion: '1999-01-01' });
+  ok(init2.protocolVersion === '2024-11-05', '未知协议版本回退到已知白名单');
+
+  // -- tools/list --
+  const tools = await call('tools/list', {});
+  const names = tools.tools.map((t) => t.name);
+  ok(names.includes('save_report') && names.includes('list_reports'), '两个工具已注册');
+
+  // -- 合法保存 --
+  const saved = readTool(await callTool('save_report', {
+    title: '  缝A交付  ',
+    stages: { what: ' 一句话 ', why: '没选 B，因为贵' },
+    load_bearing: ['why'],
+    provenance: 'seam-a 测试',
+    methodology_tags: ['测试']
+  }));
+  ok(saved.ok === true && saved.duplicate === false, '合法保存成功');
+  ok(saved.id.startsWith(todayStr() + '_'), 'id 以日期开头');
+  const day = JSON.parse(fs.readFileSync(dayFile(), 'utf8'));
+  const stored = day.reports.find((r) => r.id === saved.id);
+  ok(stored.title === '缝A交付' && stored.stages.what === '一句话', '标题与内容 trim 后落盘');
+  ok(stored.session === SESSION, '缺省 session 用 DSH_SESSION_ID 兜底');
+
+  // -- 非法输入被拒 --
+  const bad1 = await callTool('save_report', { stages: { what: 'x' }, provenance: 'p' });
+  ok(bad1.isError === true && /缺标题/.test(bad1.content[0].text), '缺标题被拒');
+  const bad2 = await callTool('save_report', { title: 't', stages: { what: 'x' } });
+  ok(bad2.isError === true && /provenance/.test(bad2.content[0].text), '缺出处被拒');
+  const bad3 = await callTool('save_report', { title: 't', provenance: 'p', stages: {} });
+  ok(bad3.isError === true && /四问内容/.test(bad3.content[0].text), '四问全空被拒');
+
+  // -- 幂等 --
+  const dup = readTool(await callTool('save_report', {
+    title: '缝A交付', stages: { what: '一句话', why: '没选 B，因为贵' }, provenance: 'seam-a 测试'
+  }));
+  ok(dup.duplicate === true && dup.id === saved.id, '重复提交返回 duplicate + 原 id');
+  ok(JSON.parse(fs.readFileSync(dayFile(), 'utf8')).reports.length === 1, '重复提交没有重复入库');
+
+  // -- 旧八阶段键：内容照收 + 警告（v0.4 会静默丢弃，回归测试）--
+  const legacy = readTool(await callTool('save_report', {
+    title: '旧格式交付', stages: { understanding: '背景', decision: '选 A' }, provenance: 'seam-a legacy'
+  }));
+  ok(legacy.ok === true, '旧格式键被接受');
+  ok(/非四问/.test((legacy.warnings || []).join(';')), '对旧格式键给出警告');
+  const legacyStored = JSON.parse(fs.readFileSync(dayFile(), 'utf8')).reports.find((r) => r.id === legacy.id);
+  ok(legacyStored.stages.understanding === '背景' && legacyStored.stages.decision === '选 A', '旧格式内容原样落盘');
+
+  // -- 无 id 的通知不回包（v0.4 会发出缺 id 的响应，回归测试）--
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'ping' }) + '\n');
+  await new Promise((r) => setTimeout(r, 250));
+  ok(orphans === 0 && pending.size === 0, '通知（无 id）不产生任何响应');
+
+  // -- 损坏日文件：隔离保留而不是静默覆盖（v0.4 会覆盖丢数据，回归测试）--
+  fs.writeFileSync(dayFile(), '{oops', 'utf8');
+  const afterCorrupt = readTool(await callTool('save_report', { title: '损坏后保存', stages: { what: 'x' }, provenance: 'seam-a corrupt' }));
+  ok(afterCorrupt.ok === true, '日文件损坏后仍可保存');
+  ok(/corrupt/.test((afterCorrupt.warnings || []).join(';')), '警告说明已隔离');
+  const files = fs.readdirSync(path.join(DATA_DIR, 'reports'));
+  ok(files.some((f) => f.startsWith(todayStr() + '.json.corrupt-')), '坏文件被改名保留（原字节未动）');
+  const rebuilt = JSON.parse(fs.readFileSync(dayFile(), 'utf8'));
+  ok(rebuilt.reports.length === 1 && rebuilt.reports[0].id === afterCorrupt.id, '新日文件干净重建');
+
+  console.log('SEAM A: ' + passed + ' PASS');
+  child.kill();
+  process.exit(0);
 }
 
-(async () => {
-  const s = start();
-  let passed = 0;
-
-  // 1. initialize 握手
-  const init = await s.call('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'seam-a-test', version: '0' } });
-  assert.strictEqual(init.result.serverInfo.name, 'fupan');
-  s.notify('notifications/initialized');
-  passed++;
-
-  // 2. tools/list 列出 save_report，描述含纪律与 gbrain 约定
-  const list = await s.call('tools/list', {});
-  const save = list.result.tools.find(t => t.name === 'save_report');
-  assert.ok(save, 'save_report 已列出');
-  assert.ok(save.description.includes('交付纪律'), '描述含交付纪律');
-  assert.ok(save.description.includes('gbrain'), '描述含 gbrain capture 约定');
-  passed++;
-
-  const goodArgs = {
-    title: '修复时区导致的空日报 bug',
-    stages: { why: '本地日期替代 UTC 计算日报边界', how: '先复现：构造跨 UTC 午夜数据；再隔离：仅改日期函数不改聚合逻辑' },
-    provenance: '测试会话第 3-8 轮',
-    methodology_tags: ['先复现再隔离'],
-    load_bearing: ['why', 'how']
-  };
-
-  // 3. 合法保存 → 落盘且内容完整
-  const good = await s.call('tools/call', { name: 'save_report', arguments: goodArgs });
-  const goodBody = JSON.parse(good.result.content[0].text);
-  assert.strictEqual(goodBody.ok, true);
-  assert.ok(goodBody.id, '返回标识');
-  const files = fs.readdirSync(path.join(DATA, 'reports'));
-  assert.strictEqual(files.length, 1, '一个按日文件');
-  const stored = JSON.parse(fs.readFileSync(path.join(DATA, 'reports', files[0]), 'utf8'));
-  assert.strictEqual(stored.reports.length, 1);
-  assert.strictEqual(stored.reports[0].title, goodArgs.title);
-  assert.deepStrictEqual(stored.reports[0].load_bearing, ['why', 'how']);
-  passed++;
-
-  // 4. 缺标题被拒
-  const bad1 = await s.call('tools/call', { name: 'save_report', arguments: { stages: { why: 'x' }, provenance: 'y' } });
-  assert.strictEqual(bad1.result.isError, true);
-  assert.ok(bad1.result.content[0].text.includes('缺标题'));
-  passed++;
-
-  // 5. 零阶段内容被拒
-  const bad2 = await s.call('tools/call', { name: 'save_report', arguments: { title: 't', stages: {}, provenance: 'p' } });
-  assert.strictEqual(bad2.result.isError, true);
-  passed++;
-
-  // 6. 无出处被拒
-  const bad3 = await s.call('tools/call', { name: 'save_report', arguments: { title: 't', stages: { why: 'x' } } });
-  assert.strictEqual(bad3.result.isError, true);
-  assert.ok(bad3.result.content[0].text.includes('出处'));
-  passed++;
-
-  // 7. 同内容重复提交幂等（标签不同不影响）
-  const dup = await s.call('tools/call', { name: 'save_report', arguments: Object.assign({}, goodArgs, { methodology_tags: ['另一标签'] }) });
-  const dupBody = JSON.parse(dup.result.content[0].text);
-  assert.strictEqual(dupBody.duplicate, true);
-  assert.strictEqual(dupBody.id, goodBody.id);
-  const stored2 = JSON.parse(fs.readFileSync(path.join(DATA, 'reports', files[0]), 'utf8'));
-  assert.strictEqual(stored2.reports.length, 1, '仍只有一条');
-  passed++;
-
-  // 8. 第二份合法保存 → 两条
-  const g2 = await s.call('tools/call', { name: 'save_report', arguments: { title: '另一个交付', stages: { what: '需求是 X' }, provenance: '第 9 轮' } });
-  assert.strictEqual(JSON.parse(g2.result.content[0].text).ok, true);
-  const stored3 = JSON.parse(fs.readFileSync(path.join(DATA, 'reports', files[0]), 'utf8'));
-  assert.strictEqual(stored3.reports.length, 2);
-  passed++;
-
-  s.child.kill();
-  console.log('SEAM A: ' + passed + '/8 PASS');
-  process.exit(0);
-})().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });
+main().catch((e) => { console.error('SEAM A FAIL:', e.message); child.kill(); process.exit(1); });
