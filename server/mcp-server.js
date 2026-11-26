@@ -26,6 +26,7 @@ const SAVE_DESCRIPTION = [
   '写作纪律（写给「会用电脑但不搞开发」的读者）：术语第一次出现就用一句话白话解释；跟着一次真实使用从头到尾讲一遍经历；每个设计选择必须带「没选什么、为什么不选」——没有对比的"为什么"是空话。',
   '每份报告必须注明出处 provenance（链回对话轮次，如"用户某消息起的 8 轮对话"）。',
   'session 请填当前对话的真实会话 id（shell 环境变量 DSH_SESSION_ID）；不填时服务端会尝试用 DSH_SESSION_ID 兜底，仍为空则面板看不到这份复盘。',
+  '兜底扫描回填历史会话时：额外传 date（YYYY-MM-DD，交付发生日，不能是未来）+ 该会话的真实 session id，把复盘落到交付当天而不是今天。',
   '保存成功后：若当前会话有 gbrain 的 capture 工具可用，请顺手把同一份复盘（含出处）capture 进 gbrain；不可用则跳过。'
 ].join('');
 
@@ -46,7 +47,8 @@ const SAVE_SCHEMA = {
     load_bearing: { type: 'array', items: { type: 'string' }, description: '承重段标记（四问键名子集；旧格式的 decision/iterations 等也接受）' },
     provenance: { type: 'string', description: '出处：链回对话轮次的描述' },
     methodology_tags: { type: 'array', items: { type: 'string' }, description: '可选方法论标签（供日报聚类）' },
-    session: { type: 'string', description: '会话标识：当前对话的真实会话 id（shell 环境变量 DSH_SESSION_ID 的值）——面板按它只显示本对话的交付；子代理代存时传原对话的 id；留空时服务端用 DSH_SESSION_ID 兜底' }
+    session: { type: 'string', description: '会话标识：当前对话的真实会话 id（shell 环境变量 DSH_SESSION_ID 的值）——面板按它只显示本对话的交付；子代理代存时传原对话的 id；留空时服务端用 DSH_SESSION_ID 兜底' },
+    date: { type: 'string', description: '可选：交付发生日期 YYYY-MM-DD，兜底扫描回填历史会话时用；默认今天；不能是未来日期' }
   },
   required: ['title', 'stages', 'provenance']
 };
@@ -71,6 +73,14 @@ const LIST_SCHEMA = {
 function today() {
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+/* 回填支持：显式传历史日期（兜底扫描），默认今天；格式错或未来日期都拒绝写入 */
+function resolveSaveDate(raw, errs) {
+  if (raw === undefined || raw === null || raw === '') return today();
+  if (typeof raw !== 'string' || !DATE_RE.test(raw)) { errs.push('date 必须是 YYYY-MM-DD 格式'); return today(); }
+  if (raw > today()) { errs.push('date 不能是未来日期：' + raw); return today(); }
+  return raw;
 }
 
 function stableStringify(o) {
@@ -170,8 +180,8 @@ function handleSave(args) {
   const errs = [];
   const warns = [];
   const r = validateReport(args, errs, warns);
+  const date = resolveSaveDate(args.date, errs);
   if (errs.length) return { isError: true, content: [{ type: 'text', text: '校验失败：' + errs.join('；') }] };
-  const date = today();
   const read = readDay(date);
   let day;
   if (read.status === 'ok') {

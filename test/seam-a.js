@@ -104,6 +104,28 @@ async function main() {
   const legacyStored = JSON.parse(fs.readFileSync(dayFile(), 'utf8')).reports.find((r) => r.id === legacy.id);
   ok(legacyStored.stages.understanding === '背景' && legacyStored.stages.decision === '选 A', '旧格式内容原样落盘');
 
+  // -- 兜底回填：date 参数落历史日期 + 未来日期拒绝（v0.5.2 新增）--
+  const bf = readTool(await callTool('save_report', {
+    title: '回填历史交付', stages: { what: '历史交付', verify: '日志可查' }, provenance: 'seam-a backfill',
+    session: 'session-hist', date: '2026-01-15'
+  }));
+  ok(bf.ok === true && bf.date === '2026-01-15', 'date 参数把报告落到指定历史日期');
+  ok(bf.id.startsWith('2026-01-15_'), '回填 id 以历史日期开头');
+  const bfDay = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'reports', '2026-01-15.json'), 'utf8'));
+  ok(bfDay.date === '2026-01-15' && bfDay.reports.some((x) => x.id === bf.id && x.session === 'session-hist'), '历史日期文件内容与 session 正确');
+  const dupBf = readTool(await callTool('save_report', {
+    title: '回填历史交付', stages: { what: '历史交付', verify: '日志可查' }, provenance: 'seam-a backfill',
+    session: 'session-hist', date: '2026-01-15'
+  }));
+  ok(dupBf.duplicate === true, '同内容回填判 duplicate（幂等）');
+  const future = await callTool('save_report', {
+    title: '未来交付', stages: { what: 'x' }, provenance: 'seam-a future', date: '2999-01-01'
+  });
+  ok(future.isError === true, '未来日期被拒绝');
+  const badFormat = await callTool('save_report', {
+    title: '坏日期', stages: { what: 'x' }, provenance: 'seam-a baddate', date: '2026/01/15'
+  });
+  ok(badFormat.isError === true, '非 YYYY-MM-DD 格式被拒绝');
   // -- 无 id 的通知不回包（v0.4 会发出缺 id 的响应，回归测试）--
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'ping' }) + '\n');
   await new Promise((r) => setTimeout(r, 250));

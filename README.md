@@ -14,16 +14,17 @@ AI 使用者的普遍痛点：**结果留下了，过程蒸发了**。哪里报�
 
 **是什么 → 怎么工作 → 为什么这样设计 → 怎么验证。** 讲的对象是交付物本身，写给「会用电脑但不搞开发」的读者：术语即用即释；跟着一次真实使用走数据流；每个设计选择必须带「没选什么、为什么不选」——没有对比的"为什么"是空话。**为什么这样设计**通常是承重段。每份报告带出处（provenance）与方法论标签。
 
-## 架构（六条缝）
+## 架构（七条缝）
 
 | 缝 | 形态 | 测试 |
 |---|---|---|
-| A 模型工具面·写 | MCP `save_report`（校验 + 幂等 + 损坏文件隔离） | seam-a · 21 断言 |
+| A 模型工具面·写 | MCP `save_report`（校验 + 幂等 + 损坏文件隔离 + 回填 date） | seam-a · 27 断言 |
 | A2 模型工具面·读 | MCP `list_reports`（区间/会话过滤 + 告警） | seam-a-list · 10 断言 |
 | B 日报出口 | 零依赖 CLI（概览/明细/方法索引三段式）+ 飞书双通道 | seam-b · 20 断言 |
 | C 视图模型 | 纯函数 `buildViewModel`（面板与工具共用） | seam-c · 8 断言 |
 | D 面板宿主 API | 环回 HTTP（loopback + 同源 Origin 校验） | seam-d · 13 断言 |
-| E 浏览器半 | `--dsw-*` 主题 token 滑出面板（本对话/全部范围切换） | seam-e · 8 断言 |
+| E 浏览器半 | `--dsw-*` 主题 token 滑出面板（本对话/全部范围切换，回看窗口 365 天） | seam-e · 8 断言 |
+| F 兜底扫描 | `tools/scan-sessions.js` 判定漏网交付 + `tools/backfill-reports.js` 统一导入 | seam-f · 12 断言 |
 
 面板与工具共用同一个 `buildViewModel` 纯函数——两者返回永不漂移。四问/旧八阶段的中文标签表只存在于 `server/view-model.js` 一处，随每个 `/reports` 响应下发给浏览器，不重复维护。gbrain 双写为模型侧约定（可用则顺手 capture，缺席静默跳过，零硬耦合）。
 
@@ -62,13 +63,42 @@ FEISHU_APP_SECRET=xxxx
 
 已设置的环境变量优先于 feishu.env（本地调试可用 env 覆盖）。webhook 用户继续用 `FUPAN_WEBHOOK_URL`。
 
+## 兜底扫描（ADR 0002 预留的 v2）
+
+当场生成依赖模型纪律，插件诞生之前的会话（或当场忘了存的）就是「漏网交付」——对话真实干过活，复盘却永远是空的。兜底扫描补这个缺口，三步走：
+
+```
+# 1. 扫描：遍历 DSH 会话日志（zstd 解码、真实用户轮判别、落盘/提交证据），产出判定表
+node tools/scan-sessions.js --json scan.json --out scan.md
+#    判定档：已有复盘 / 缺复盘·建议回填 / 结论级·待判断 / 无需复盘 / 子代理（跳过）
+
+# 2. 撰写：按判定表读日志撰写真复盘（子代理并行），产出 manifest（JSON 数组，
+#    每条含 session/date/title/stages/…，provenance 必须注明「兜底扫描回填、非当场生成」；
+#    无交付的会话记 skip+理由——「要不要进复盘」本身就是扫描的产出）
+
+# 3. 导入：走统一 save_report 路径（spawn 本仓库 mcp-server，date 参数落到交付当天）
+node tools/backfill-reports.js manifest.json            # 加 --dry-run 先看
+```
+
+- 扫描器读取方法：DSH 会话是 zstd 多帧流式 JSONL，Node zlib 只解得出第一帧，扫描器一律走 `zstd` CLI（缺失才降级 zlib 并明确标注）；run_code 脚本内的 `writeFileSync`/`mkdirSync` 也计入落盘证据
+- 导入器不复制 hash/校验逻辑——同内容幂等（duplicate），旧八阶段键原样保留并警告
+- 实际效果（2026-11-26 首跑）：142 个用户对话 → 63 建议回填 + 43 待判断 + 29 无需 + 3 已有，回填细节见当日复盘
+
 ## 测试
 
-六条缝 80 个断言全绿（真实子进程 + 真实 stub HTTP 接收器，非内存 mock；seam-e 为假 ModuleLoader/假 react 冒烟）：
+七条缝 98 个断言全绿（真实子进程 + 真实 stub HTTP 接收器，非内存 mock；seam-e 为假 ModuleLoader/假 react 冒烟；seam-f 为临时会话目录 fixture，含双帧 zstd 走 CLI 回退路径）：
 
 ```
 npm test
 ```
+
+## v0.5.2 变更（兜底回填）
+
+- **save_report 新增可选 `date` 参数**：回填历史交付时把报告落到交付当天（YYYY-MM-DD，未来日期拒绝），而不是全堆在今天
+- **新增 `tools/scan-sessions.js`**：会话日志判定扫描（七条缝之 F）；run_code 内落盘计入证据；多帧 zstd 走 CLI 优先
+- **新增 `tools/backfill-reports.js`**：manifest 统一导入器（--dry-run 支持）
+- **面板回看窗口 30 天 → 365 天**：9 月起的回填历史交付在面板可见（需刷新页面）
+- seam-a 扩 6 条（date 落盘/幂等/未来拒绝/格式拒绝）；新增 seam-f 12 条
 
 ## v0.5.1 变更（范围切换）
 
