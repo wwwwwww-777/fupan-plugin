@@ -105,7 +105,8 @@ function syncNow(dataDir, opts) {
   /* 云端日报 workflow 每天 21:00 也会推 main（回写 pushed 账本）。它先推时本机 commit 就落后，
      push 会被 non-fast-forward 拒绝；不先 rebase 的话数据永远卡在本机，之后每次保存都继续失败。 */
   if (!push.ok && /non-fast-forward|rejected|fetch first/i.test(push.error)) {
-    const pull = git(dataDir, ['pull', '--rebase', '-q', 'origin', 'main'], remaining(60000));
+    /* rebase 会重放本机提交，需要 committer 身份：CI/新机器上没有全局 user.name 时必须显式给 */
+    const pull = git(dataDir, ['-c', 'user.name=fupan', '-c', 'user.email=fupan@localhost', 'pull', '--rebase', '-q', 'origin', 'main'], remaining(60000));
     if (pull.ok) push = git(dataDir, ['push', '-q', 'origin', 'HEAD'], remaining(opts.timeoutMs || 180000));
     else push = { ok: false, error: 'push 被拒后 pull --rebase 失败：' + pull.error };
   }
