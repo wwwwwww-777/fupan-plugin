@@ -11,52 +11,100 @@ const crypto = require('crypto');
 const readline = require('readline');
 const vm = require('./view-model');
 
-let VERSION = '0.0.0';
-try { VERSION = String(require('../package.json').version || VERSION); } catch { /* 打包环境缺 package.json 时退回占位版本 */ }
+const { VERSION, SCHEMA } = require('./version.js');
 
 const DATA_DIR = process.env.FUPAN_DATA_DIR || path.join(os.homedir(), '.dsh-fupan');
 const REPORTS_DIR = path.join(DATA_DIR, 'reports');
+/* v0.8 换底：读写全走 server/storage.js（一份交付一个文件，老日文件只读兼容） */
+const store = require('./storage').open(DATA_DIR);
+/* v0.14：判分、告警、常量都从规则表来（server/rules.js 是唯一实现） */
+const rules = require('./rules.js');
+const { BUDGETS, TITLE_MAX, MAX_TAGS, MAX_PIVOTS, INSIGHT_MAX, EVIDENCE_MAX, qualityScore } = rules;
+/* v0.10 数据同步：dataDir 是 git 仓库时，保存后把复盘推到私有仓库（云端日报要用）。
+   没配仓库时 scheduleSync 直接返回 no-repo，零开销。 */
+const sync = require('./sync');
+
+/* 进程边界（v0.13）：一个坏记录、一次漏 catch 的 Promise、一行畸形输入都不该让整个
+   stdio 服务死掉——服务一死，这场对话里的复盘工具就全哑了，而且没有任何提示。
+   捕获后记到 <dataDir>/errors.log（*.log 已在 .gitignore 里），进程继续服务。 */
+function logError(kind, err) {
+  try {
+    const line = JSON.stringify({
+      at: new Date().toISOString(),
+      kind,
+      message: err && err.message ? err.message : String(err),
+      stack: String((err && err.stack) || '').split('\n').slice(0, 6).join('\n')
+    }) + '\n';
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFileSync(path.join(DATA_DIR, 'errors.log'), line);
+  } catch { /* 日志写不进去也不能再抛 */ }
+}
+process.on('uncaughtException', (err) => { logError('uncaughtException', err); });
+process.on('unhandledRejection', (err) => { logError('unhandledRejection', err); });
 const STAGE_KEYS = ['what', 'how', 'why', 'verify'];
 const KNOWN_STAGE_KEYS = new Set(STAGE_KEYS.concat(Object.keys(vm.LEGACY_STAGE_LABELS)));
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+/* 篇幅预算（字）。不是硬门禁——保存永远不被拦，超了只回一条警告，
+   让模型在同一次会话里就能看到"写多了"，下一份自然会收。 */
+const SOURCE_VALUES = ['live', 'backfill'];
+
 const SAVE_DESCRIPTION = [
-  '【复盘·交付纪律】每次完成一次完整交付（修好 bug、交付模块、给出结论）时，必须调用本工具当场保存复盘报告。',
-  '复盘的对象是交付物本身：讲清这个交付物是什么、怎么工作、为什么这样设计、怎么验证——四问按实际承重填写、不必俱全；why（为什么这样设计）通常是承重段。',
-  '写作纪律（写给「会用电脑但不搞开发」的读者）：术语第一次出现就用一句话白话解释；跟着一次真实使用从头到尾讲一遍经历；每个设计选择必须带「没选什么、为什么不选」——没有对比的"为什么"是空话。',
-  '每份报告必须注明出处 provenance（链回对话轮次，如"用户某消息起的 8 轮对话"）。',
-  'session 请填当前对话的真实会话 id（shell 环境变量 DSH_SESSION_ID）；不填时服务端会尝试用 DSH_SESSION_ID 兜底，仍为空则面板看不到这份复盘。',
+  '【复盘·交付纪律】完成一次完整交付（修好 bug、交付模块、给出结论）后，当场调用本工具保存复盘。讲的对象是交付物本身，不是做事过程。',
+  '七条硬约束（服务端会按此回警告；警告不是拒绝，但请照着写）：',
+  '① summary 是一句话结论（≤60 字）：这个交付让用户能做什么、改变了什么。日报每件只显示这一行，写不清就等于没写。',
+  '② 一次交付一份：交付 = 用户能验收的一次变更（能说出「改了什么」「怎么验的」）。互不相关的事各一份；同一件事的多轮修补传 id 覆写同一份并给 note。标题 ≤28 字，写成结论不写成模块名。',
+  '③ 篇幅预算：what ≤120 字、how ≤180 字、verify ≤120 字、why ≤260 字。「按实际承重填写、不必俱全」是真的——四问答不全就只填承重的段，不要为填满四段注水。',
+  '④ why 段最多 3 个设计选择，每个单独一行，格式「选 X（没选 Y）——因为 Z」。把三个选择用分号串成一段 300 字长句，读者一个也记不住。',
+  '⑤ verify 段说"通过了/修好了/生效了"，就必须带 evidence（≤240 字）：一条能被人复核的凭据——命令 + 它印出来的数字、文件路径 + 行号、接口原样返回。没有凭据的"已验证"只能写成"待验证"，否则服务端会告警。',
+  '⑥ pivot（判断转折，1-2 条，每条一行，≤110 字）：读者真正想拿走的是「你的判断是怎么改过来的」。格式硬约束：「原以为 X（你当时真的相信的），看到 Y（一条证据：数字/报错/实测），于是 Z（改法）」。写不出 Y 就不是转折，是感想。这一条比四问更值钱——四问讲的是成品，pivot 讲的是认知更新。',
+  '⑦ insight（可带走的判断，≤40 字）：一句下次遇到同类问题还能直接用的话。判据只有一个——换一个项目还成立吗？「云端定时器不准时，就把准点性外包给外部触发」成立；「21:00 不再依赖开机」不成立（那是功能，不是判断）。summary 是「能拿它做什么」，insight 是「下次怎么想」，两者不能一样。',
+  '写作对象是「会用电脑但不搞开发」的读者：术语第一次出现就用一句话解释，跟着一次真实使用从头到尾走一遍。',
+  'provenance 必填，链回对话轮次（如"用户「太散了」这条消息起的 6 轮对话"）。',
+  'session 填当前对话的真实会话 id（shell 环境变量 DSH_SESSION_ID）；留空时服务端会兜底，仍为空则面板看不到这份复盘。',
   '兜底扫描回填历史会话时：额外传 date（YYYY-MM-DD，交付发生日，不能是未来）+ 该会话的真实 session id，把复盘落到交付当天而不是今天。',
-  '保存成功后：若当前会话有 gbrain 的 capture 工具可用，请顺手把同一份复盘（含出处）capture 进 gbrain；不可用则跳过。'
+  '改稿：把要改的那份的 id 一起传回来——整份替换内容、保留 id 与 created_at、追加 note 进 timeline，不新增一条。',
+  '来源：当场写默认 source=live；事后补写历史交付必须 source=backfill，且只填 title + summary（不写四问散文，两种文体不混池）。',
+  '时间：occurred_at 是交付真实发生时间（ISO 8601）。回填时必填，否则日报会按写入日期把它归到错误的日期。',
+  'methodology_tags 从受控词表里选 ≤3 个：测试先行 / 程序化验证 / 数据只增不毁 / 小步可验证 / 先定位再动手 / 优雅降级 / 复用现有通道 / 端到端实跑 / 写给读者看 / 默认更安全 / 不确定就说出来。词表外的标签仍会保存，但聚类用不上。',
+  '保存成功后：若当前会话有 gbrain 的 capture 工具可用，顺手 capture 同一份复盘（含出处）；不可用则跳过。'
 ].join('');
 
 const SAVE_SCHEMA = {
   type: 'object',
   properties: {
-    title: { type: 'string', description: '交付标题（一句话说清交付了什么）' },
+    title: { type: 'string', description: '交付标题（≤28 字，一件事）' },
+    summary: { type: 'string', description: '一句话结论（≤60 字）：这个交付让用户能做什么、改变了什么。日报每件只显示这一行' },
     stages: {
       type: 'object',
-      description: '四问内容，按实际承重填写、不必俱全',
+      description: '四问内容，按实际承重填写、不必俱全——只填真正承担理解重量的段',
       properties: {
-        what: { type: 'string', description: '是什么：一句话说清交付物 + 用户从哪里看到/用到它' },
-        how: { type: 'string', description: '怎么工作：跟着一次真实使用从头到尾走一遍，术语即用即释' },
-        why: { type: 'string', description: '为什么这样设计：关键设计选择，每条带「没选什么、为什么不选」（承重段）' },
-        verify: { type: 'string', description: '怎么验证：凭什么说它是好的' }
+        what: { type: 'string', description: '是什么（≤120 字）：一句话说清交付物 + 用户从哪里看到/用到它' },
+        how: { type: 'string', description: '怎么工作（≤180 字）：跟着一次真实使用从头到尾走一遍，术语即用即释' },
+        why: { type: 'string', description: '为什么这样设计（≤260 字）：最多 3 个设计选择，每个单独一行，格式「选 X（没选 Y）——因为 Z」（承重段）' },
+        verify: { type: 'string', description: '怎么验证（≤120 字）：一个最硬的证据，不要罗列全部检查项' }
       }
     },
     load_bearing: { type: 'array', items: { type: 'string' }, description: '承重段标记（四问键名子集；旧格式的 decision/iterations 等也接受）' },
     provenance: { type: 'string', description: '出处：链回对话轮次的描述' },
-    methodology_tags: { type: 'array', items: { type: 'string' }, description: '可选方法论标签（供日报聚类）' },
+    methodology_tags: { type: 'array', items: { type: 'string' }, description: '可选方法标签（≤3 个，取自受控词表；供日报聚类）' },
     session: { type: 'string', description: '会话标识：当前对话的真实会话 id（shell 环境变量 DSH_SESSION_ID 的值）——面板按它只显示本对话的交付；子代理代存时传原对话的 id；留空时服务端用 DSH_SESSION_ID 兜底' },
-    date: { type: 'string', description: '可选：交付发生日期 YYYY-MM-DD，兜底扫描回填历史会话时用；默认今天；不能是未来日期' }
+    date: { type: 'string', description: '可选：交付发生日期 YYYY-MM-DD，兜底扫描回填历史会话时用；默认今天；不能是未来日期' },
+    id: { type: 'string', description: '可选：要覆写的报告 id（改稿用）。传了就整份替换内容、保留原 id 与 created_at，不会新增一条' },
+    source: { type: 'string', enum: ['live', 'backfill'], description: '写入来源：live=交付完成时当场写（默认）；backfill=事后补写，只写 title + summary' },
+    occurred_at: { type: 'string', description: '可选：交付真实发生时间，ISO 8601（如 2026-11-27T14:03:00+08:00）。回填必填' },
+    pivot: { type: 'string', description: '判断转折（1-2 条，每条一行，≤110 字）：「原以为 X，看到 Y，于是 Z」。X 是你当时真的相信的，Y 是一条证据（数字/报错/实测输出），Z 是改法。写不出证据就不是转折' },
+    insight: { type: 'string', description: '可带走的判断（≤40 字）：换一个项目还成立的一句。不是功能说明（那是 summary），是「下次怎么想」' },
+    evidence: { type: 'string', description: '可选但强烈建议：verify 段的凭据（≤240 字）——命令与其输出、文件路径:行号、接口返回值原样摘录。没有凭据的"已验证"会被告警' },
+    note: { type: 'string', description: '可选：这次改了什么（只在覆写时有意义，追加进该交付的 timeline）' }
   },
-  required: ['title', 'stages', 'provenance']
+  required: ['title', 'summary', 'stages', 'provenance']
 };
 
 const LIST_DESCRIPTION = [
   '【复盘·查询】按日期区间（from/to，YYYY-MM-DD，含端点）或会话标识（session，精确匹配）查询已保存的复盘报告。',
   '无参数返回全部（新的在前，默认上限 200 条）。',
-  '返回双轨：reports 原始数组（供阅读）+ view_model 面板视图模型（按天分组、组内时间倒序、含承重段标记与方法论标签、内嵌完整报告）。',
+  '返回双轨：reports 原始数组（供阅读）+ view_model 面板视图模型（按天分组、组内时间倒序、含每件的一句话结论 summary、承重段标记与方法论标签、内嵌完整报告）。',
   '若某个日文件损坏，会原样隔离为 *.corrupt-<时间戳>，并在 warnings 里说明，不会被静默丢弃。'
 ].join('');
 
@@ -89,52 +137,40 @@ function stableStringify(o) {
   return '{' + Object.keys(o).sort().map(k => JSON.stringify(k) + ':' + stableStringify(o[k])).join(',') + '}';
 }
 
-function hashContent(title, stages, provenance, session) {
+function hashContent(title, summary, stages, provenance, session, core) {
   return crypto.createHash('sha256')
-    .update(stableStringify({ title, stages, provenance, session: session || '' }))
+    .update(stableStringify({ title, summary: summary || '', stages, provenance, session: session || '', pivot: (core && core.pivot) || '', insight: (core && core.insight) || '' }))
     .digest('hex').slice(0, 16);
+}
+
+/* 写作体检：只产出警告，从不拒绝。每条都指向一个可改的动作。 */
+function lintReport(r, warns) {
+  /* v0.14：判定只有一份，在 server/rules.js —— 这里只转发。
+     以前判分与告警各写一处，why 的合规正则就漂移过。 */
+  return rules.lint(r, warns);
 }
 
 /* 读一个日文件。三种结果必须分开：
    - missing：从没存过 → 可以安全新建
    - ok     ：正常
    - corrupt：读得到但解析不了 → 绝不能当成空 day 再覆盖写回去 */
+/* 读一天：新布局的交付文件 + 老日文件（同 id 时交付文件优先）。
+   status: missing=一条都没有 / ok / error=IO 读不出来（调用方必须停手，不能当空的写） */
 function readDay(date) {
-  const file = path.join(REPORTS_DIR, date + '.json');
-  let text;
-  try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch (e) {
-    if (e && e.code === 'ENOENT') return { status: 'missing', file };
-    return { status: 'corrupt', file, error: e && e.message ? e.message : String(e) };
-  }
-  try {
-    const day = JSON.parse(text);
-    if (!day || !Array.isArray(day.reports)) return { status: 'corrupt', file, error: '文件里没有 reports 数组' };
-    return { status: 'ok', file, day };
-  } catch (e) {
-    return { status: 'corrupt', file, error: e && e.message ? e.message : String(e) };
-  }
+  return store.readDay(date);
 }
 
-/* 损坏文件改名保留（原字节一个不动），返回新路径 */
+/* 老日文件损坏：改名保留原字节，绝不覆盖 */
 function quarantine(file) {
-  const dest = file + '.corrupt-' + Date.now();
-  try { fs.renameSync(file, dest); return dest; } catch { return ''; }
-}
-
-/* 同目录 tmp + rename：要么整份新内容，要么还是旧的完整内容 */
-function saveDay(day) {
-  fs.mkdirSync(REPORTS_DIR, { recursive: true });
-  const file = path.join(REPORTS_DIR, day.date + '.json');
-  const tmp = file + '.tmp-' + process.pid + '-' + Date.now();
-  fs.writeFileSync(tmp, JSON.stringify(day, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  return store.quarantine(file) || '';
 }
 
 function validateReport(args, errs, warns) {
   const title = typeof args.title === 'string' ? args.title.trim() : '';
   if (!title) errs.push('缺标题 title');
+  /* summary 进 schema 的必填，但服务端缺了不拒收：存量调用方（旧脚本、回填 manifest）
+     不该因为一个新字段就失败。缺了用 what 首句兜底，并回一条警告。 */
+  const summary = typeof args.summary === 'string' ? args.summary.replace(/\s+/g, ' ').trim() : '';
   const stagesIn = (args.stages && typeof args.stages === 'object' && !Array.isArray(args.stages)) ? args.stages : {};
   const stages = {};
   let nonEmpty = 0;
@@ -173,67 +209,186 @@ function validateReport(args, errs, warns) {
   const sessionIn = typeof args.session === 'string' ? args.session.trim() : '';
   const session = sessionIn || String(process.env.DSH_SESSION_ID || '').trim();
   if (!session) warns.push('没有会话标识 session：这份复盘不会出现在任何对话的面板里（可在 shell 环境变量 DSH_SESSION_ID 存在时自动兜底）');
-  return { title, stages, provenance, loadBearing, tags, session };
+  const idIn = typeof args.id === 'string' ? args.id.trim() : '';
+  if (idIn && !/^\d{4}-\d{2}-\d{2}_[0-9a-f]{6,}$/.test(idIn)) {
+    errs.push('id 格式应为 <日期>_<hash>（从上次保存的返回体或 list_reports 里取）');
+  }
+  const source = (args.source === undefined || args.source === '') ? 'live' : String(args.source);
+  if (SOURCE_VALUES.indexOf(source) < 0) errs.push('source 只能是 live 或 backfill');
+  const occurredAt = typeof args.occurred_at === 'string' ? args.occurred_at.trim() : '';
+  if (occurredAt) {
+    const t = Date.parse(occurredAt);
+    if (isNaN(t)) errs.push('occurred_at 必须是可解析的 ISO 8601 时间');
+    else if (t > Date.now() + 86400000) errs.push('occurred_at 不能是未来时间');
+  }
+  const note = typeof args.note === 'string' ? args.note.trim().slice(0, 200) : '';
+  /* 证据：verify 段说了结论时，这里给一条能被复核的凭据（超长只截不拒，但会告警） */
+  const evidence = typeof args.evidence === 'string' ? args.evidence.trim().slice(0, 600) : '';
+  /* 判断转折与可带走的判断：v0.12 起是「核心」的两个半边，缺哪个读者都拿不走东西（超长只截不拒，但会告警） */
+  const pivot = typeof args.pivot === 'string' ? args.pivot.trim().slice(0, 600) : '';
+  const insight = typeof args.insight === 'string' ? args.insight.trim().slice(0, 200) : '';
+  const r = { title, summary, stages, provenance, loadBearing, tags, session, id: idIn, source, occurredAt, note, evidence, pivot, insight };
+  /* 注意：写作体检不在这里做——覆写时要对「合并后的最终记录」判，
+     否则省略字段会被误报成「缺 summary/pivot/insight」。 */
+  return r;
+}
+
+/* 日文件级别的互斥：两个会话同时收尾时，read-modify-write 会互相覆盖
+   （实测 5 轮并发丢 5 件，且两边都回 ok:true）。目录锁 + 陈旧锁回收，
+   等待上限 5s 后失败——失败要说出来，不能装作写成功。 */
+function withDayLock(date, fn) {
+  return store.withLock(date, fn);
+}
+
+/* 保存返回体统一挂上「最近被打回的理由」：写的人当场就知道上次那样写为什么被打回 */
+function attachHints(body) {
+  const hints = recentRejectHints();
+  if (hints.length) body.hints = hints;
+  /* 每次保存/覆写都回带版本：模型或面板据此发现「服务端还是旧进程」 */
+  body.server_version = VERSION;
+  body.schema_version = SCHEMA;
+  return body;
 }
 
 function handleSave(args) {
   const errs = [];
   const warns = [];
-  const r = validateReport(args, errs, warns);
-  const date = resolveSaveDate(args.date, errs);
-  if (errs.length) return { isError: true, content: [{ type: 'text', text: '校验失败：' + errs.join('；') }] };
-  const read = readDay(date);
-  let day;
-  if (read.status === 'ok') {
-    day = read.day;
-  } else if (read.status === 'missing') {
-    day = { date, reports: [] };
-  } else {
-    const dest = quarantine(read.file);
-    warns.push('当天存储文件损坏（' + read.error + '），已原样改名保留为 ' + path.basename(dest || read.file) + '，本次写入新建了干净的日文件；旧内容没有被覆盖');
-    day = { date, reports: [] };
+  /* 旧进程陷阱：代码升级了但 dsh web 没重启，新参数会被静默丢掉（v0.12 真吃过：
+     pivot/insight 传了、回 ok、实际没写进去）。不认识的参数一律明说。 */
+  const known = new Set(Object.keys(SAVE_SCHEMA.properties || {}));
+  for (const key of Object.keys(args || {})) {
+    if (!known.has(key) && key !== 'arguments') {
+      warns.push('未知参数 ' + JSON.stringify(key) + '：当前服务端 v' + VERSION + ' 不认识，已忽略。若刚升级过，请重启 dsh web 换上新进程');
+    }
   }
-  const h = hashContent(r.title, r.stages, r.provenance, r.session);
-  const existing = day.reports.find(x => x && x.hash === h);
-  if (existing) {
-    const body = { ok: true, duplicate: true, id: existing.id, date };
+  const r = validateReport(args, errs, warns);
+  let date = resolveSaveDate(args.date, errs);
+  /* id 自带日期：改稿不该因为没传 date 就落到今天（v0.14 实测：跨日覆写会多出一条重复件） */
+  if (r.id) {
+    const idDay = store.idDate(r.id);
+    if (!errs.length && args.date !== undefined && String(args.date) !== idDay) {
+      errs.push('id ' + r.id + ' 属于 ' + idDay + '，与 date 的 ' + String(args.date) + ' 不一致：传 id 时省略 date，或给同一个日期');
+    }
+    if (args.date === undefined && idDay) date = idDay;
+  }
+  if (errs.length) return { isError: true, content: [{ type: 'text', text: '校验失败：' + errs.join('；') }] };
+  const given = new Set(Object.keys(args || {}));
+  return withDayLock(date, () => saveLocked(r, date, warns, given));
+}
+
+/* 锁内完成：读 → 判重 / 覆写 / 新增 → 写。任何一步失败都不写半份。 */
+function saveLocked(r, date, warns, given) {
+  given = given || new Set();
+  let read = readDay(date);
+  if (read.status === 'error') {
+    return { isError: true, content: [{ type: 'text', text: '读 ' + date + ' 的存储失败：' + read.error + '（这次没有写入，避免覆盖掉读不出来的东西）' }] };
+  }
+  /* 老日文件还在：写之前先惰性拆成每交付一文件（原文件进 reports/_legacy/，字节保留）。
+     拆完写入路径就统一了——覆写、去重都只面对"一份交付一个文件"。 */
+  if (read.legacy && read.legacy.status === 'ok') {
+    const sp = store.splitLegacyDay(date);
+    warns.push('把老日文件 ' + date + '.json 拆成 ' + sp.split + ' 个交付文件（原文件已移到 reports/_legacy/，字节未改）');
+    read = readDay(date);
+  } else if (read.legacy && read.legacy.status === 'corrupt') {
+    const dest = quarantine(read.legacy.file);
+    warns.push('老日文件 ' + path.basename(read.legacy.file) + ' 损坏（' + read.legacy.error + '），已原样改名保留为 ' + path.basename(dest || read.legacy.file) + '；该日新布局里的交付不受影响');
+    read = readDay(date);
+  }
+  for (const w of (read.warns || [])) warns.push(w);
+  const day = { date, reports: Array.isArray(read.reports) ? read.reports : [] };
+  const h = hashContent(r.title, r.summary, r.stages, r.provenance, r.session, { pivot: r.pivot, insight: r.insight });
+  const now = new Date().toISOString();
+
+  /* 覆写：按 id 直接读文件找原记录。不要只在「今天」的日列表里找——
+     id 属于别的日期时 readDay(date) 里根本没有它，改稿会悄悄变成新增（实测）。 */
+  let prev = null;
+  if (r.id) {
+    try {
+      const got = store.readDelivery(r.id);
+      if (got && got.ok) prev = got.rec;
+    } catch { prev = null; }
+    if (!prev) warns.push('没找到 id ' + r.id + '：按新增保存（新 id 见返回体）');
+  }
+  if (prev) {
+    /* 只替换调用方显式给出的字段：省略 summary/session/source 是「这次没提」，
+       不是「要清空」——清空会让报告从面板消失、把回填稿洗成 live（实测）。 */
+    const keep = (key, fresh, old) => (given.has(key) ? fresh : old);
+    const timeline = Array.isArray(prev.timeline) ? prev.timeline.slice() : [];
+    if (r.note) timeline.push({ at: now, note: r.note });
+    const next = Object.assign({}, prev, {
+      title: r.title,
+      summary: keep('summary', r.summary, prev.summary || ''),
+      stages: r.stages,
+      load_bearing: keep('load_bearing', r.loadBearing, prev.load_bearing || []),
+      provenance: r.provenance,
+      methodology_tags: keep('methodology_tags', r.tags, prev.methodology_tags || []),
+      session: keep('session', r.session, prev.session || ''),
+      source: keep('source', r.source, prev.source || 'live'),
+      evidence: keep('evidence', r.evidence, prev.evidence || ''),
+      pivot: keep('pivot', r.pivot, prev.pivot || ''),
+      insight: keep('insight', r.insight, prev.insight || ''),
+      occurred_at: keep('occurred_at', r.occurredAt, prev.occurred_at || ''),
+      updated_at: now,
+      timeline
+    });
+    next.hash = hashContent(next.title, next.summary, next.stages, next.provenance, next.session, { pivot: next.pivot, insight: next.insight });
+    next.quality = qualityScore(next);
+    lintReport(next, warns);
+    const at = day.reports.findIndex(x => x && x.id === prev.id);
+    if (at >= 0) day.reports[at] = next; else day.reports.push(next);
+    store.writeDelivery(next);
+    const body = attachHints({ ok: true, updated: true, id: prev.id, date, count: day.reports.length, quality: { score: next.quality.score, dims: next.quality.dims, issues: next.quality.issues.slice(0, 10) } });
+    if (sync.scheduleSync(DATA_DIR).scheduled) body.data_sync = 'scheduled';
     if (warns.length) body.warnings = warns;
     return { content: [{ type: 'text', text: JSON.stringify(body) }] };
   }
+
+  /* 新增前先判重：同内容重复提交按 hash 幂等（回填重跑不会产生第二份） */
+  const existing = day.reports.find(x => x && x.hash === h);
+  if (existing) {
+    const body = attachHints({ ok: true, duplicate: true, id: existing.id, date, quality: existing.quality ? { score: existing.quality.score, issues: (existing.quality.issues || []).slice(0, 5) } : undefined });
+    if (warns.length) body.warnings = warns;
+    return { content: [{ type: 'text', text: JSON.stringify(body) }] };
+  }
+
+  /* 粒度提示：同会话同标题 / 同会话当天份数偏多 */
+  const sameTitle = day.reports.filter(x => x && x.session && x.session === r.session && String(x.title || '').trim() === r.title);
+  if (sameTitle.length) {
+    warns.push('同一会话今天已有一份同标题的复盘（' + sameTitle[0].id + '）：如果是同一件事的修补，传 id 覆写；如果是另一件事，标题写具体些');
+  }
+  const sameSession = day.reports.filter(x => x && x.session === r.session).length;
+  if (sameSession >= 4) {
+    warns.push('这场对话今天已经有 ' + sameSession + ' 份复盘：确认它们是互不相同的交付；同一件事被拆成多份，用 id 合并成一份');
+  }
+
   const id = date + '_' + h;
-  day.reports.push({
-    id, hash: h, title: r.title, stages: r.stages, load_bearing: r.loadBearing,
+  const rec = {
+    id, hash: h, title: r.title, summary: r.summary || '', stages: r.stages, load_bearing: r.loadBearing,
     provenance: r.provenance, methodology_tags: r.tags, session: r.session,
-    created_at: new Date().toISOString()
-  });
-  saveDay(day);
-  const body = { ok: true, duplicate: false, id, date, count: day.reports.length };
+    source: r.source, evidence: r.evidence, pivot: r.pivot || '', insight: r.insight || '',
+    occurred_at: r.occurredAt || (r.source === 'live' ? now : ''),
+    created_at: now
+  };
+  if (r.note) rec.timeline = [{ at: now, note: r.note }];
+  rec.quality = qualityScore(rec);
+  lintReport(rec, warns);
+  day.reports.push(rec);
+  store.writeDelivery(rec);
+  const body = attachHints({ ok: true, duplicate: false, id, date, count: day.reports.length, quality: { score: rec.quality.score, dims: rec.quality.dims, issues: rec.quality.issues.slice(0, 10) } });
+  if (sync.scheduleSync(DATA_DIR).scheduled) body.data_sync = 'scheduled';
   if (warns.length) body.warnings = warns;
   return { content: [{ type: 'text', text: JSON.stringify(body) }] };
 }
 
+/* 读法只有一种：交给 server/storage.js（面板宿主、扫描器、日报都用同一份实现） */
 function loadReports(filters, warns) {
-  let out = [];
-  if (!fs.existsSync(REPORTS_DIR)) return out;
-  let dates = fs.readdirSync(REPORTS_DIR)
-    .filter(f => f.endsWith('.json'))
-    .map(f => f.slice(0, 10))
-    .filter(d => DATE_RE.test(d));
-  if (filters.from) dates = dates.filter(d => d >= filters.from);
-  if (filters.to) dates = dates.filter(d => d <= filters.to);
-  for (const d of dates) {
-    const read = readDay(d);
-    if (read.status === 'missing') continue;
-    if (read.status !== 'ok') {
-      warns.push(d + '.json 无法解析（' + read.error + '），已跳过；下次保存时会隔离为 *.corrupt-*');
-      continue;
-    }
-    for (const r of read.day.reports) out.push(Object.assign({ date: d }, r));
-  }
-  if (filters.session) out = out.filter(r => r.session === filters.session);
-  out.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
   const limit = (typeof filters.limit === 'number' && filters.limit > 0) ? filters.limit : 200;
-  return out.slice(0, limit);
+  /* 多取一条判断截断：读接口也必须能说「我只给了其中一部分」 */
+  const res = store.query({ from: filters.from, to: filters.to, session: filters.session, limit: limit + 1 });
+  for (const f of (res.corruptFiles || [])) {
+    warns.push(f + ' 无法解析（文件损坏），已跳过；修好再看——跳过不等于那些交付没有发生过');
+  }
+  return { reports: res.reports.slice(0, limit), total: res.total, truncated: res.reports.length > limit };
 }
 
 function handleList(args) {
@@ -241,12 +396,70 @@ function handleList(args) {
   const warns = [];
   if (args.from !== undefined && !DATE_RE.test(String(args.from))) errs.push('from 须为 YYYY-MM-DD');
   if (args.to !== undefined && !DATE_RE.test(String(args.to))) errs.push('to 须为 YYYY-MM-DD');
+  if (args.from && args.to && String(args.from) > String(args.to)) errs.push('from 晚于 to：这样查一定是 0 条，别当成"那天没有复盘"');
+  if (args.limit !== undefined && (typeof args.limit !== 'number' || !(args.limit > 0))) errs.push('limit 必须是正数');
   if (errs.length) return { isError: true, content: [{ type: 'text', text: '校验失败：' + errs.join('；') }] };
-  const reports = loadReports(args, warns);
+  const loaded = loadReports(args, warns);
+  const reports = loaded.reports;
   const viewModel = vm.buildViewModel(reports);
-  const body = { ok: true, count: reports.length, reports: reports, view_model: viewModel };
+  const body = { ok: true, count: reports.length, total: loaded.total, truncated: loaded.truncated, reports: reports, view_model: viewModel };
+  if (loaded.truncated) warns.push('只返回了前 ' + reports.length + ' 份（共 ' + loaded.total + ' 份）：传更大的 limit 或收窄 from/to 再看其余');
   if (warns.length) body.warnings = warns;
   return { content: [{ type: 'text', text: JSON.stringify(body) }] };
+}
+
+/* ── 打回（v0.11，工单 D）────────────────────────────────────────
+ * 读者看到日报觉得某条「不该发 / 等于没说」时，需要一个记录通道——否则下一份还是同样的标准。
+ * 打回不改内容（数据只增不毁），只在记录上挂 rejected{at,reason}；后续 save_report 的返回体里
+ * 会带最近 3 条打回理由，让写的人当场知道「上次那样写被打回了」。
+ */
+const REJECT_SCHEMA = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', description: '要打回的复盘 id' },
+    reason: { type: 'string', description: '为什么这条不该进复盘或等于没说（≤200 字，读者口吻）' }
+  },
+  required: ['id', 'reason']
+};
+const REJECT_DESCRIPTION = '【复盘·打回】读者认为某份复盘不该进档案或写得等于没说时调用：记录理由，下次保存复盘时会把最近 3 条打回理由回给写的人。不改复盘内容，只挂标记。';
+
+const HINT_LIMIT = 3;
+/* 最近被打回的理由：只回理由文本，不回 id——写的人需要的是「别这么写」，不是一条条去对账 */
+function recentRejectHints() {
+  const res = store.query({ limit: 500 });
+  return (res.reports || [])
+    .filter((r) => r && r.rejected && r.rejected.reason)
+    .sort((a, b) => String(b.rejected.at || '').localeCompare(String(a.rejected.at || '')))
+    .slice(0, HINT_LIMIT)
+    .map((r) => String(r.rejected.reason).slice(0, 200));
+}
+
+function handleReject(args) {
+  const errs = [];
+  const id = String(args.id || '').trim();
+  const reason = String(args.reason || '').trim();
+  if (!id) errs.push('缺 id');
+  if (!reason) errs.push('缺 reason：说清「为什么这条不该进复盘」');
+  if (reason.length > 200) errs.push('reason ' + reason.length + ' 字，超过 200：一句话点出问题即可');
+  if (errs.length) return { isError: true, content: [{ type: 'text', text: '校验失败：' + errs.join('；') }] };
+  const idDay = store.idDate(id);
+  if (!idDay) return { isError: true, content: [{ type: 'text', text: '没找到复盘 id ' + id + '（应为 <日期>_<16位hash>，可用 list_reports 确认真实 id）' }] };
+  /* 打回也是读-改-写：和 save_report 共用同一把日锁，否则并发覆写会吞掉 rejected */
+  let next;
+  try {
+    next = store.withLock(idDay, function () {
+      const got = store.readDelivery(id);
+      if (!got || !got.ok || !got.rec || !got.rec.id) return null;
+      const updated = Object.assign({}, got.rec, { rejected: { at: new Date().toISOString(), reason } });
+      store.writeDelivery(updated);
+      return updated;
+    });
+  } catch (e) {
+    return { isError: true, content: [{ type: 'text', text: '写回打回标记失败：' + (e && e.message ? e.message : String(e)) }] };
+  }
+  if (!next) return { isError: true, content: [{ type: 'text', text: '没找到复盘 id ' + id + '：先用 list_reports 确认真实 id' }] };
+  sync.scheduleSync(DATA_DIR);
+  return { content: [{ type: 'text', text: JSON.stringify({ ok: true, id, rejected: next.rejected }) }] };
 }
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -258,7 +471,12 @@ rl.on('line', (raw) => {
   const line = raw.trim();
   if (!line) return;
   let msg;
-  try { msg = JSON.parse(line); } catch { return; }
+  try { msg = JSON.parse(line); }
+  catch {
+    /* JSON-RPC 2.0：解析失败回 -32700（id 只能是 null）。静默丢弃会让调用方挂到超时 */
+    send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+    return;
+  }
   if (!msg || !msg.method) return;
   if (msg.method.startsWith('notifications/')) return;
   /* 没有 id = 通知：按 JSON-RPC 规范不回包，避免发出缺 id 的响应 */
@@ -278,7 +496,8 @@ rl.on('line', (raw) => {
   if (method === 'tools/list') {
     return reply({ result: { tools: [
       { name: 'save_report', description: SAVE_DESCRIPTION, inputSchema: SAVE_SCHEMA },
-      { name: 'list_reports', description: LIST_DESCRIPTION, inputSchema: LIST_SCHEMA }
+      { name: 'list_reports', description: LIST_DESCRIPTION, inputSchema: LIST_SCHEMA },
+      { name: 'reject_report', description: REJECT_DESCRIPTION, inputSchema: REJECT_SCHEMA }
     ] } });
   }
   if (method === 'tools/call') {
@@ -287,6 +506,7 @@ rl.on('line', (raw) => {
       const args = (params && params.arguments) || {};
       if (toolName === 'save_report') return reply({ result: handleSave(args) });
       if (toolName === 'list_reports') return reply({ result: handleList(args) });
+      if (toolName === 'reject_report') return reply({ result: handleReject(args) });
       return reply({ result: { isError: true, content: [{ type: 'text', text: '未知工具：' + toolName }] } });
     } catch (e) {
       return reply({ result: { isError: true, content: [{ type: 'text', text: '处理失败：' + (e && e.message ? e.message : String(e)) }] } });
@@ -294,3 +514,6 @@ rl.on('line', (raw) => {
   }
   return reply({ error: { code: -32601, message: 'Method not found: ' + method } });
 });
+
+/* 会话结束/进程退出前把还没推出去的同步推完（3s debounce 内就关机的场景） */
+process.on('exit', () => { try { sync.flushSync(); } catch { /* 退出路径上不再抛 */ } });

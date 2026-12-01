@@ -1,0 +1,95 @@
+'use strict';
+/* 缝 J（v0.14）：规则单一来源 + 体检 + 跨平台安装器。
+   这一缝守的是「可维护性」：规则只能有一份、每条规则有机器名、
+   体检能自己发现问题、调度器生成物在不同平台上都成立。 */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const rules = require('../server/rules.js');
+const storage = require('../server/storage.js');
+const { doctor } = require('../tools/doctor.js');
+const sched = require('../tools/install-schedule.js');
+
+let pass = 0;
+function ok(cond, name) { if (cond) { pass++; return; } console.error('SEAM J FAIL: ' + name); process.exitCode = 1; }
+
+/* ---- 一、规则表 ---- */
+const ids = rules.RULES.map((r) => r.id);
+ok(ids.length >= 20, '规则表有 ' + ids.length + ' 条规则（判分 + 告警都在这一处）');
+ok(new Set(ids).size === ids.length, '规则 id 唯一（没有两条同名规则互相覆盖）');
+ok(rules.RULES.every((r) => typeof r.id === 'string' && r.id.indexOf('.') > 0), '每条规则都有机器名（测试断言 id，改文案不会断）');
+ok(rules.RULES.every((r) => r.dim === null || (rules.DIM_MAX[r.dim] > 0 && r.penalty >= 0)), '每条规则的维度/扣分都合法');
+ok(Object.keys(rules.DIM_MAX).reduce((a, k) => a + rules.DIM_MAX[k], 0) === 100, '八维满分合计 100');
+
+const full = rules.evaluate({
+  title: '把规则收成一张表', summary: '判分与告警不再各写一份',
+  stages: { what: '新增 server/rules.js', how: 'mcp-server 只转发', why: '选规则表（没选两份实现）——因为已经漂移过一次', verify: 'node tools/check.js 通过' },
+  evidence: 'npm test 287 断言全绿', pivot: '原以为判分和告警能各管一段，看到 why 正则有 2 处不一致，于是合并成规则表',
+  insight: '同一件事有两条实现，早晚会漂移'
+});
+ok(full.score === 100 && full.core.complete, '满分样例仍然满分（规则合并没有把口径改坏）');
+ok(full.violations.length === 0, '满分样例零违规项');
+ok(full.violations.every((v) => v.id && v.dim !== undefined), '违规项带 id 与维度（可被机器聚合）');
+
+const hollow = rules.evaluate({ title: 't', summary: '做了一件事', stages: { what: '改了 a.js', how: '跑了命令', verify: '待验证' } });
+ok(hollow.score <= 55 && hollow.violations.some((v) => v.id === 'pivot.missing'), '没有核心时低分且违规 id 点名 pivot.missing');
+
+const warns = rules.lint({ title: 't', summary: 'x', stages: { what: 'y' } });
+ok(warns.every((w) => typeof w === 'string'), 'lint 返回人读的字符串（保存告警格式不变）');
+ok(!warns.some((w) => /verify 段空着|套话/.test(w)), '只计分的判定不进保存告警（scoreOnly）');
+
+/* ---- 二、体检 ---- */
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-j-'));
+const store = storage.open(DIR);
+store.writeDelivery({ id: '2026-03-01_cccccccccccccccc', date: '2026-03-01', hash: 'cccccccccccccccc', title: '三月的交付', summary: '有结论', stages: { what: '做了什么' }, created_at: '2026-03-01T09:00:00.000Z' });
+
+const d1 = doctor({ dataDir: DIR });
+const byId = {};
+for (const c of d1.checks) byId[c.id] = c;
+ok(byId['data.reports'] && /1 份交付/.test(byId['data.reports'].detail), '体检报出交付份数');
+ok(byId['creds.feishu'] && byId['creds.feishu'].level === 'fail', '缺飞书凭据是硬问题（日报发不出去）');
+
+// v0.14 修复：webhook / 环境变量都是正常配置，不能判成「发不出去」
+process.env.FUPAN_WEBHOOK_URL = 'https://open.feishu.cn/open-apis/bot/v2/hook/test';
+const dWebhook = doctor({ dataDir: DIR });
+delete process.env.FUPAN_WEBHOOK_URL;
+ok(dWebhook.checks.some((c) => c.id === 'creds.feishu' && c.level === 'ok'), '配了 webhook 时体检不再误报（webhook 是独立通道）');
+ok(d1.ok === false, '有硬问题时体检退出码为 1');
+ok(byId['runtime.version'] && new RegExp('契约 ' + store.SCHEMA).test(byId['runtime.version'].detail), '体检报出插件版本与数据契约版本');
+
+fs.writeFileSync(path.join(DIR, 'reports', '2026-03', '2026-03-02_dddddddddddddddd.json'), '{ 坏文件', 'utf8');
+const d2 = doctor({ dataDir: DIR });
+ok(d2.checks.some((c) => c.id === 'data.corrupt' && c.level === 'fail'), '损坏文件被体检点名为硬问题');
+ok(d2.checks.some((c) => c.id === 'data.junk' && c.level === 'ok'), '没有残留锁时明确说 ok');
+
+const missing = doctor({ dataDir: path.join(DIR, 'not-there') });
+ok(missing.ok === false && missing.checks.some((c) => c.id === 'data.dir' && c.level === 'fail'), '数据目录不存在时明确报错');
+
+/* ---- 三、跨平台安装器（只断言生成物，不碰系统） ---- */
+const opts = sched.parseArgs(['--at', '21:00', '--data-dir', DIR, '--days', '2']);
+ok(opts.hour === 21 && opts.minute === 0, '--at 21:00 解析成 21:00');
+let threw = false;
+try { sched.parseArgs(['--at', '25:00']); } catch { threw = true; }
+ok(threw, '非法时间被拒绝（不会装出一个永不触发的任务）');
+
+const cmd = sched.buildCmdScript(opts);
+ok(/--catch-up --catch-up-days 2/.test(cmd) && cmd.indexOf(DIR) >= 0, 'Windows 生成物：.cmd 里带补发参数与数据目录');
+const sa = sched.schtasksArgs(opts);
+ok(sa.indexOf('DAILY') >= 0 && sa.indexOf('21:00') >= 0 && sa.indexOf(sched.TASK_NAME) >= 0, 'schtasks 参数：每日 21:00、任务名固定（重装覆盖同一条）');
+const spaced = sched.parseArgs(['--at', '21:00', '--data-dir', path.join(DIR, 'a b', '.dsh-fupan')]);
+const winCmd = sched.windowsCreateCommand(spaced);
+ok(winCmd.indexOf('/TR "') > 0 && winCmd.indexOf('""') < 0, 'schtasks 创建命令不给 /TR 二次加引号（数据目录含空格时可执行）');
+
+const plist = sched.buildPlist(opts);
+ok(/<key>Hour<\/key><integer>21<\/integer>/.test(plist) && plist.indexOf('com.fupan.digest') >= 0, 'macOS 生成物：launchd plist 定点 21 点');
+ok(plist.indexOf('--catch-up-days') >= 0 && plist.indexOf(DIR) >= 0, 'launchd plist 带补发参数与数据目录');
+
+const foreign = '0 3 * * * /usr/bin/backup.sh';
+const cron1 = sched.buildCrontab(foreign, opts);
+ok(/^0 21 \* \* \*/m.test(cron1) && cron1.indexOf(foreign) >= 0, 'Linux 生成物：新增自己的行且保留别人的 cron');
+const cron2 = sched.buildCrontab(cron1, opts);
+ok((cron2.match(/fupan-digest/g) || []).length === 1, '重复安装幂等：crontab 里只有一条 fupan-digest');
+ok(cron2.split('\n').filter((l) => /\d+ 21 \* \* \*/.test(l)).length === 1, '重复安装不会出现两条 21:00 任务');
+
+console.log('SEAM J: ' + pass + ' PASS');

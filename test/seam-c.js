@@ -2,7 +2,7 @@
 /* 缝 C：视图模型纯函数 — (reports) → view model；标签表（四问/旧八阶段 → 中文）。 */
 const assert = require('assert');
 const vm = require('../server/view-model');
-const { buildViewModel, stageLabel, orderedStageKeys, STAGE_ORDER } = vm;
+const { buildViewModel, stageLabel, orderedStageKeys, STAGE_ORDER, firstSentence, summaryOf, TAG_VOCAB, TAG_IDS } = vm;
 
 const sample = [
   { id: '2026-11-23_aaaa', title: 'B交付', created_at: '2026-11-23T10:00:00.000Z', date: '2026-11-23', load_bearing: ['why'], methodology_tags: ['x'], session: 's1', stages: { why: 'd' } },
@@ -27,5 +27,27 @@ ok(JSON.stringify(buildViewModel([])) === '{"days":[],"tags":[]}', '空输入优
 ok(stageLabel('what') === '是什么' && stageLabel('iterations') === '试错与转折' && stageLabel('zzz') === 'zzz', 'stageLabel：四问/旧格式/未知键');
 ok(JSON.stringify(orderedStageKeys({ verify: 'v', what: 'w', decision: 'd', how: 'h' })) === JSON.stringify(['what', 'how', 'verify', 'decision']), 'orderedStageKeys：四问在前，旧格式键跟随');
 ok(JSON.stringify(STAGE_ORDER) === JSON.stringify(['what', 'how', 'why', 'verify']), 'STAGE_ORDER 常量');
+
+// v0.6：一句话结论 + 受控方法词表
+ok(firstSentence('第一句。第二句。') === '第一句', 'firstSentence 取首句并去尾标点');
+ok(firstSentence('没有句号的一句话') === '没有句号的一句话', 'firstSentence 无标点时整段返回');
+ok(firstSentence('') === '' && firstSentence(null) === '', 'firstSentence 空值安全');
+ok(summaryOf({ title: 'T', summary: '  写好的结论  ', stages: { what: '这是 what 的第一句。后面还有' } }) === '写好的结论', 'summaryOf 优先用 summary 字段');
+ok(summaryOf({ title: 'T', stages: { what: '这是 what 的第一句。后面还有' } }) === '这是 what 的第一句', 'summaryOf 存量兜底：what 首句');
+ok(summaryOf({ title: 'T', stages: { verify: '只有验证段' } }) === '只有验证段', 'summaryOf 兜底到首个非空段');
+ok(summaryOf({ title: 'T' }) === 'T', 'summaryOf 无内容时回落到标题（绝不留白）');
+ok(Array.isArray(TAG_VOCAB) && TAG_VOCAB.length === 11, '受控方法词表 11 项');
+ok(TAG_IDS.length === TAG_VOCAB.length && TAG_IDS.indexOf('测试先行') >= 0, 'TAG_IDS 与词表一一对应');
+const vm6 = buildViewModel([{ id: 'x', title: '无 summary 的存量', created_at: '2026-11-24T09:00:00.000Z', stages: { what: '存量首句。其余' } }]);
+ok(vm6.days[0].items[0].summary === '存量首句', '视图模型 item 带 summary（服务端算好，面板直接用）');
+ok(Array.isArray(view.tags) && view.tags.length === 3, '视图模型标签聚合去重（x/y/z 三个）');
+
+// v0.14 修复：时间列与组内排序一律 occurred_at 优先（回填稿的 created_at 是导入时刻）
+const vmOcc = buildViewModel([
+  { id: '2026-11-24_dddd', title: '晚导入', created_at: '2026-11-30T10:00:00.000Z', occurred_at: '2026-09-01T10:00:00.000Z', date: '2026-11-24' },
+  { id: '2026-11-24_eeee', title: '早导入', created_at: '2026-11-25T10:00:00.000Z', occurred_at: '2026-10-01T10:00:00.000Z', date: '2026-11-24' }
+]);
+ok(vmOcc.days[0].items[0].title === '早导入', '组内排序用 occurred_at（回填稿按交付时间排，不按导入时间）');
+ok(vmOcc.days[0].items[0].time === '2026-10-01T10:00:00.000Z', 'time 字段用 occurred_at');
 
 console.log('SEAM C: ' + passed + ' PASS');

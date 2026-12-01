@@ -1,0 +1,54 @@
+# fupan 日报 · 云端 runner（照 tech-intel-agent 的四层链路）
+#
+# 触发：
+#   主发  cron-job.org 每天北京 21:00 POST workflow_dispatch —— 事件驱动，电脑关机也发
+#   兜底  GitHub schedule 北京 21:25（UTC 13:25 一槽）；GitHub cron 是 best-effort，
+#         实测能迟到 3.5~4.5 小时，所以它只兜底，不指望准点
+#
+# 幂等：pushed/<date>.json 账本随仓库同步 + 发送前查群内当日卡片（--dedupe），
+#       本机任务和云端同时存在也不会在群里留第二条。
+name: fupan-digest
+on:
+  # 多时段兜底：GitHub cron 是 best-effort（实测可迟到 3.5~4.5h），
+  # 所以铺 4 个时段提高"总有一次落在 21 点附近"的概率。
+  # 幂等由 pushed/ 账本 + 群内去重保证，多跑几次不会重复发。
+  schedule:
+    - cron: '0 13 * * *'    # 北京 21:00
+    - cron: '20 13 * * *'   # 北京 21:20
+    - cron: '45 13 * * *'   # 北京 21:45
+    - cron: '30 14 * * *'   # 北京 22:30
+  workflow_dispatch: {}
+permissions:
+  contents: write   # 发完回存 pushed/ 账本
+concurrency:
+  group: fupan-digest
+  cancel-in-progress: false
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: 发日报（补发未推送的日子 + 群内去重）
+        env:
+          TZ: Asia/Shanghai
+          # 优先 Actions 变量（本机用 REST 直接写，避开 libsodium 加密封装）；退回家用 secrets
+          FEISHU_APP_ID: ${{ vars.FEISHU_APP_ID || secrets.FEISHU_APP_ID }}
+          FEISHU_APP_SECRET: ${{ vars.FEISHU_APP_SECRET || secrets.FEISHU_APP_SECRET }}
+          FUPAN_FEISHU_CHAT_ID: ${{ vars.FUPAN_FEISHU_CHAT_ID || secrets.FUPAN_FEISHU_CHAT_ID }}
+        run: node .digest/digest/digest.js --catch-up --catch-up-days 2 --data-dir .
+      - name: 回存已推送账本
+        if: always()
+        run: |
+          git config user.name fupan
+          git config user.email fupan@localhost
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -q -m "pushed ledger $(date -u +%FT%TZ)"
+            for i in 1 2 3; do
+              git pull --rebase -q origin main && git push -q origin HEAD:main && break || sleep 3
+            done
+          fi

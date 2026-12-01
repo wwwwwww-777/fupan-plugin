@@ -1,0 +1,130 @@
+/* 数据同步：把 dataDir 推到一个私有 git 仓库，让云端 runner 看得见本地产生的复盘。
+ *
+ * 为什么需要它：日报是本地复盘数据的渲染，云端 Actions 没有这些 JSON 就只能发空。
+ * 为什么是"保存后自动推"：21:00 时机器可能已经关了，最后一次保存必须在关机前就离开本机。
+ *
+ * 纪律：
+ * - 永远不阻塞保存：同步失败只写 .sync-status.json + stderr，保存照样算成功
+ * - 凭据永不同步：feishu.env、pushed/、日志、锁一律 .gitignore
+ * - 幂等：Debounce 合并连续保存；没有改动就不提交
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const GITIGNORE = [
+  '# 由 fupan 数据同步维护：凭据与机器本地状态不进仓库',
+  'feishu.env',
+  'github.env',
+  /* pushed/ 反过来要同步：它是"哪天发过"的账本，两家发送者共享它才不会互相重复发 */
+  '*.log',
+  '*.lock',
+  '.sync-status.json',
+  '*.tmp-*',
+  'tmp/',
+  '',
+].join('\n');
+
+function statusFile(dataDir) { return path.join(dataDir, '.sync-status.json'); }
+
+function isRepo(dataDir) {
+  try { return fs.statSync(path.join(dataDir, '.git')).isDirectory(); } catch { return false; }
+}
+
+function readStatus(dataDir) {
+  try { return JSON.parse(fs.readFileSync(statusFile(dataDir), 'utf8')); } catch { return null; }
+}
+
+function writeStatus(dataDir, obj) {
+  try { fs.writeFileSync(statusFile(dataDir), JSON.stringify(obj, null, 2), 'utf8'); } catch { /* 状态文件写不了不影响主流程 */ }
+}
+
+/* 推送凭据：github.env（.gitignore 里）+ 环境变量两条路，都不进仓库、也不进 git config。
+ * 为什么不用远古的 https://user:token@host 远端：那样 token 会写进 .git/config，
+ * 顺手 git remote -v 就会把凭据打出来。
+ * 为什么用 http.extraheader：等价于 curl -H，只在这一次调用里生效。 */
+function readToken(dataDir) {
+  if (process.env.FUPAN_GH_TOKEN) return String(process.env.FUPAN_GH_TOKEN).trim();
+  if (process.env.GH_TOKEN) return String(process.env.GH_TOKEN).trim();
+  try {
+    const txt = fs.readFileSync(path.join(dataDir, 'github.env'), 'utf8');
+    const m = txt.match(/^\s*GH_TOKEN\s*=\s*(.+)$/m);
+    return m ? m[1].trim().replace(/^["']|["']$/g, '') : null;
+  } catch { return null; }
+}
+
+function git(dataDir, args, timeoutMs) {
+  const net = ['push', 'pull', 'fetch', 'ls-remote'].includes(args[0]);
+  const token = net ? readToken(dataDir) : null;
+  const auth = token
+    ? ['-c', 'http.extraheader=Authorization: Basic ' + Buffer.from('x-access-token:' + token).toString('base64')]
+    : [];
+  const r = spawnSync('git', ['-C', dataDir].concat(auth, args), {
+    encoding: 'utf8', timeout: timeoutMs || 60000, windowsHide: true,
+    env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0' }),
+  });
+  if (r.error) return { ok: false, error: 'git ' + args[0] + ': ' + r.error.message };
+  if (r.status !== 0) return { ok: false, error: ('git ' + args[0] + ' 退出 ' + r.status + ': ' + String(r.stderr || r.stdout || '').trim()).slice(0, 400) };
+  return { ok: true, out: String(r.stdout || '').trim() };
+}
+
+/* 一次完整同步：add → 有改动才 commit → push。返回结构化结果，从不抛。 */
+function syncNow(dataDir, opts) {
+  opts = opts || {};
+  if (!isRepo(dataDir)) return { ok: true, skipped: 'no-repo' };
+  /* 退出路径上的兜底同步必须有总预算：否则 status/add/commit/remote 各 60s + push 180s，
+     关一次 dsh web 最坏挂 7 分钟（实测设计值）。给预算后每步只拿剩余时间，宁早失败也不吊死。 */
+  const deadline = opts.budgetMs ? Date.now() + opts.budgetMs : 0;
+  const remaining = (cap) => (deadline ? Math.max(2000, Math.min(cap, deadline - Date.now())) : cap);
+  const st = git(dataDir, ['status', '--porcelain'], remaining(60000));
+  if (!st.ok) { writeStatus(dataDir, { at: new Date().toISOString(), ok: false, error: st.error }); return { ok: false, error: st.error }; }
+  const dirty = st.out.length > 0;
+  if (dirty) {
+    const add = git(dataDir, ['add', '-A'], remaining(60000));
+    if (!add.ok) { writeStatus(dataDir, { at: new Date().toISOString(), ok: false, error: add.error }); return { ok: false, error: add.error }; }
+    const msg = opts.message || ('sync ' + new Date().toISOString().slice(0, 19).replace('T', ' '));
+    /* 显式给身份：用户机器上没配 git user 时 commit 会失败，而这不是他该操心的事 */
+    const commit = git(dataDir, ['-c', 'user.name=fupan', '-c', 'user.email=fupan@localhost', 'commit', '-q', '-m', msg], remaining(60000));
+    if (!commit.ok && !/nothing to commit/.test(commit.error)) { writeStatus(dataDir, { at: new Date().toISOString(), ok: false, error: commit.error }); return { ok: false, error: commit.error }; }
+  }
+  const remotes = git(dataDir, ['remote'], remaining(60000));
+  if (!remotes.ok || !remotes.out.split(/\r?\n/).includes('origin')) {
+    const res = { ok: true, pushed: false, skipped: 'no-remote', committed: dirty };
+    writeStatus(dataDir, Object.assign({ at: new Date().toISOString() }, res));
+    return res;
+  }
+  /* 首次推送要把整个数据目录的 pack 传上去，慢网/代理下 45s 远远不够（实测 >120s），给 3 分钟 */
+  const push = git(dataDir, ['push', '-q', 'origin', 'HEAD'], remaining(opts.timeoutMs || 180000));
+  const res = push.ok
+    ? { ok: true, pushed: true, committed: dirty }
+    : { ok: false, pushed: false, committed: dirty, error: push.error };
+  writeStatus(dataDir, Object.assign({ at: new Date().toISOString() }, res));
+  return res;
+}
+
+/* Debounce：连续保存只推一次；进程退出前也尽量把最后一次推出去 */
+let timer = null;
+let pendingDir = null;
+function scheduleSync(dataDir, delayMs) {
+  if (!isRepo(dataDir)) return { scheduled: false, reason: 'no-repo' };
+  pendingDir = dataDir;
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(function () {
+    timer = null;
+    const dir = pendingDir;
+    const r = syncNow(dir);
+    if (!r.ok) console.error('数据同步失败（本次保存仍然成功，云端可能缺这一条）：' + r.error);
+  }, typeof delayMs === 'number' ? delayMs : 3000);
+  if (timer.unref) timer.unref();
+  return { scheduled: true };
+}
+
+/* 兜底：宿主/进程退出前把待推的改动推完（没等到 debounce 就关机的场景） */
+function flushSync() {
+  if (!pendingDir) return { ok: true, skipped: 'nothing-pending' };
+  if (timer) { clearTimeout(timer); timer = null; }
+  return syncNow(pendingDir, { budgetMs: 20000 });
+}
+
+module.exports = { GITIGNORE, isRepo, readStatus, syncNow, scheduleSync, flushSync, readToken };

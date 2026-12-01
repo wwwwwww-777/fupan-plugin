@@ -60,6 +60,7 @@ const jsonOut = path.join(TMP, 'scan.json');
 const r = spawnSync(process.execPath, [SCANNER, '--sessions-dir', path.join(TMP, 'sessions'), '--data-dir', DATA, '--json', jsonOut, '--out', path.join(TMP, 'scan.md')], { encoding: 'utf8' });
 
 const hasCli = spawnSync('zstd', ['--version']).status === 0;
+const scanner = require('../tools/scan-sessions.js');
 let passed = 0;
 const ok = (cond, label) => { assert.ok(cond, label); passed++; };
 ok(r.status === 0, '扫描器退出码 0（stderr: ' + (r.stderr || '').slice(0, 200) + '）');
@@ -78,5 +79,39 @@ ok(detail.fupanTotal === 1 && detail.orphans.length === 0, '复盘索引计数�
 const md = fs.readFileSync(path.join(TMP, 'scan.md'), 'utf8');
 ok(md.includes('建议回填 2') && md.includes('已有 1') && md.includes('无需 1') && md.includes('子代理 1'), 'Markdown 汇总行计数正确');
 ok(md.includes('词法分析器'), '标题摘录进入表格');
+/* v0.9：多帧识别（以前没有 zstd CLI 时，单帧解码只读到开头，校验恰好通过，整场对话被读成 0） */
+const oneFrame = zlib.zstdCompressSync(Buffer.from('{"a":1}\n', 'utf8'));
+ok(scanner.countZstdFrames(oneFrame) === 1, '单帧文件数出 1 帧');
+ok(scanner.countZstdFrames(Buffer.concat([oneFrame, oneFrame])) === 2, '双帧拼接数出 2 帧');
+ok(scanner.countZstdFrames(Buffer.from('not zstd')) === 0, '非 zstd 字节数出 0 帧');
+if (hasCli) {
+  const truncated = Buffer.concat([f1, f2.subarray(0, Math.max(4, f2.length - 6))]);
+  const tf = path.join(TMP, 'trunc.zstd');
+  fs.writeFileSync(tf, truncated);
+  const dec = scanner.decodeSessionFile(tf);
+  ok(dec.via === 'cli-partial' && dec.truncatedPossible === true && dec.text.indexOf('修个 bug') >= 0, '尾部被截断时用已解出的完整行（不再整份丢弃）');
+}
+
+/* v0.9：回填漏 summary / 不判 isError（以前 summary 永远空，真因被 JSON 语法错顶掉） */
+const BACKFILL = path.join(__dirname, '..', 'tools', 'backfill-reports.js');
+const bfDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-f-bf-'));
+fs.mkdirSync(path.join(bfDir, 'reports'), { recursive: true });
+const manifest = path.join(bfDir, 'manifest.json');
+fs.writeFileSync(manifest, JSON.stringify([{
+  session: 'session-9999', date: '2026-09-15', title: '回填的交付', summary: '一句话结论必须在',
+  stages: { what: '回填内容' }, provenance: '兜底回填', occurred_at: '2026-09-15T10:00:00+08:00'
+}]));
+const bf = spawnSync(process.execPath, [BACKFILL, manifest, '--data-dir', bfDir], { encoding: 'utf8' });
+ok(bf.status === 0 && /\[ok\]/.test(bf.stdout), '回填导入成功（status=' + bf.status + ' out=' + (bf.stdout || '').slice(-160) + ' err=' + (bf.stderr || '').slice(-160) + '）');
+const storage = require('../server/storage.js').open(bfDir);
+const bfRec = storage.readDay('2026-09-15').reports[0];
+ok(bfRec && bfRec.summary === '一句话结论必须在', '回填把 summary 一起传进去了（以前漏传，124/127 份空）');
+ok(bfRec && bfRec.source === 'backfill', '回填标了 source=backfill');
+
+const badManifest = path.join(bfDir, 'bad.json');
+fs.writeFileSync(badManifest, JSON.stringify([{ session: 's', date: '2099-01-01', title: '未来日期', summary: 'x', stages: { what: 'x' }, provenance: 'p' }]));
+const bfBad = spawnSync(process.execPath, [BACKFILL, badManifest, '--data-dir', bfDir], { encoding: 'utf8' });
+ok(bfBad.status === 1 && /服务端拒绝/.test(bfBad.stderr) && !/Unexpected token/.test(bfBad.stderr), '服务端校验失败报真因（不再伪装成 JSON 语法错）');
+
 console.log('SEAM F: ' + passed + ' PASS');
 process.exit(0);

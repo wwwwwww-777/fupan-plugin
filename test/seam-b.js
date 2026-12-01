@@ -16,8 +16,8 @@ function makeDataDir() {
   fs.writeFileSync(path.join(dir, 'reports', DATE + '.json'), JSON.stringify({
     date: DATE,
     reports: [
-      { id: DATE + '_r2', title: '标题甲', created_at: '2026-01-20T10:00:00.000Z', load_bearing: ['why'], methodology_tags: ['tdd'], stages: { what: '甲是什么', why: '甲为什么' } },
-      { id: DATE + '_r1', title: '标题乙', created_at: '2026-01-20T09:00:00.000Z', load_bearing: [], methodology_tags: ['tdd', '孤标签'], stages: { what: '乙是什么' } },
+      { id: DATE + '_r2', title: '标题甲', created_at: '2026-01-20T10:00:00.000Z', load_bearing: ['why'], methodology_tags: ['测试先行'], summary: '甲的一句话', pivot: '原以为甲方案够了，实测 3 个报错，于是换成乙方案', insight: '先量证据再量手感', stages: { what: '甲是什么', why: '选 A（没选 B）——因为快\n选 C——因为稳' } },
+      { id: DATE + '_r1', title: '标题乙', created_at: '2026-01-20T09:00:00.000Z', load_bearing: [], methodology_tags: ['测试先行', '优雅降级'], summary: '乙的一句话', stages: { what: '乙是什么' } },
       { id: DATE + '_r3', title: '标题丙', created_at: '2026-01-20T08:00:00.000Z', load_bearing: ['understanding'], methodology_tags: [], stages: { understanding: '丙的背景', decision: '丙的决策' } }
     ]
   }, null, 2));
@@ -42,17 +42,39 @@ function runDigest(args, extraEnv) {
   });
 }
 
-function startStub() {
+/* 可配的飞书 stub：群列表 / 分页 / token 401 / 消息 500 —— 每一条都对应一个真实的失败面 */
+function startStub(opts) {
+  opts = opts || {};
   const hits = [];
+  const chats = opts.chats || [{ chat_id: 'chat-1', name: '复盘日报群' }];
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       hits.push({ method: req.method, url: req.url, body });
-      res.writeHead(200, { 'content-type': 'application/json' });
-      if (req.url.startsWith('/open-apis/auth/')) res.end(JSON.stringify({ code: 0, tenant_access_token: 'tok-seam-b' }));
-      else if (req.url.startsWith('/open-apis/im/v1/chats')) res.end(JSON.stringify({ code: 0, data: { items: [{ chat_id: 'chat-1' }] } }));
-      else res.end(JSON.stringify({ code: 0, data: { message_id: 'm1' } }));
+      const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (req.url.startsWith('/open-apis/auth/')) {
+        if (opts.token401) return json(401, { code: 99991663, msg: 'invalid access token' });
+        return json(200, { code: 0, tenant_access_token: 'tok-seam-b' });
+      }
+      if (req.url.startsWith('/open-apis/im/v1/chats')) {
+        const second = req.url.indexOf('page_token=') >= 0;
+        if (opts.pagedChats) {
+          return second
+            ? json(200, { code: 0, data: { items: chats.slice(1), has_more: false } })
+            : json(200, { code: 0, data: { items: chats.slice(0, 1), has_more: true, page_token: 'p2' } });
+        }
+        return json(200, { code: 0, data: { items: chats, has_more: false } });
+      }
+      /* 群历史查询（去重）与发消息共用 /im/v1/messages 前缀，只用 method 区分 */
+      if (req.url.startsWith('/open-apis/im/v1/messages') && req.method === 'GET') {
+        if (opts.history403) return json(403, { code: 99991672, msg: 'no permission to read history' });
+        const needle = opts.historyNeedle;
+        if (needle) return json(200, { code: 0, data: { items: [{ body: { content: needle } }], has_more: false } });
+        return json(200, { code: 0, data: { items: [], has_more: false } });
+      }
+      if (opts.msg500) return json(500, { code: 500, msg: 'internal' });
+      return json(200, { code: 0, data: { message_id: 'm1' } });
     });
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, hits, port: server.address().port })));
@@ -74,6 +96,15 @@ async function main() {
   const r0 = await runDigest(['--date', DATE, '--data-dir', emptyDir, '--webhook', 'http://127.0.0.1:1/hook']);
   ok(r0.code === 0 && lastJson(r0.out).reason === 'no-deliveries', '无交付 → 静默不推送');
 
+  // 1b. 落盘读不出来 ≠ 当天没交付（v0.8：以前两者都静默 exit 0，日报悄悄丢）
+  const badDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-b-bad-'));
+  fs.mkdirSync(path.join(badDir, 'reports'), { recursive: true });
+  fs.writeFileSync(path.join(badDir, 'reports', DATE + '.json'), '{oops', 'utf8');
+  const rBad = await runDigest(['--date', DATE, '--data-dir', badDir, '--dry-run']);
+  ok(rBad.code === 2 && lastJson(rBad.out).error === 'read-failed', '日文件损坏 → exit 2 + error（不再伪装成"无交付"）');
+  const rTraversal = await runDigest(['--date', '../../x', '--data-dir', dir, '--dry-run']);
+  ok(rTraversal.code === 2 && lastJson(rTraversal.out).error === 'bad-date', '--date 非 YYYY-MM-DD 直接拒绝（路径穿越）');
+
   // 2. dry-run：渲染质量
   const r1 = await runDigest(['--date', DATE, '--data-dir', dir, '--dry-run']);
   ok(r1.code === 0, 'dry-run 正常退出');
@@ -82,15 +113,26 @@ async function main() {
   for (const t of ['标题甲', '标题乙', '标题丙']) {
     ok(md.split(t).length - 1 === 1, '「' + t + '」全文只出现一次（不再按标签重复）');
   }
-  ok(md.includes('理解：') && !md.includes('understanding'), '旧八阶段渲染成中文标签');
+  ok(md.includes('理解 1 件') && !md.includes('understanding'), '旧八阶段渲染成中文标签');
   const local = (iso) => { const d = new Date(iso); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
   ok(md.includes('**1. ' + local('2026-01-20T10:00:00.000Z') + ' 标题甲**') && md.includes('**3. ' + local('2026-01-20T08:00:00.000Z') + ' 标题丙**'), '按时间倒序编号 + 时刻');
-  const indexPart = md.slice(md.indexOf('▍方法索引'));
-  ok(indexPart.includes('tdd：1、2') && (indexPart.match(/^· /gm) || []).length === 1, '方法索引只列出现 ≥2 件的标签');
+  const indexPart = md.slice(md.indexOf('▍今日方法'));
+  ok(/测试先行：1、2/.test(indexPart) && indexPart.includes('优雅降级：2'), '今日方法列出每个受控标签及其交付编号（单例也列，v0.7 起不再按 ≥2 过滤）');
+  ok(!md.includes('方法标签：'), '概览不再重复标签清单');
+  ok(lastJson(r1.out).shape === 'layered' && lastJson(r1.out).chars > 0, '缺省形态是三层，并回报字符数');
+  ok(md.includes('甲的一句话') && md.includes('乙的一句话'), '一句话结论进日报正文');
+  ok(md.includes('选 A（没选 B）——因为快') && !md.includes('选 C——因为稳'), '关键选择只取每件最承重的一条');
+  ok(md.includes('▍可带走的判断') && md.includes('先量证据再量手感'), 'insight 进日报「可带走的判断」');
+  ok(md.includes('▍判断转折') && md.includes('原以为甲方案够了'), 'pivot 进日报「判断转折」');
+  ok(md.indexOf('▍判断转折') > 0 && md.indexOf('▍判断转折') < md.indexOf('▍关键选择'), '核心两段排在「关键选择」之前（读者先拿认知，再看成品）');
+  ok((md.match(/^\*\*\d+\. /gm) || []).length === 3, '每件交付恰好一行');
+  const r1f = await runDigest(['--date', DATE, '--data-dir', dir, '--dry-run', '--full']);
+  ok(r1f.out.includes('选 C——因为稳') && r1f.out.includes('判断转折') && r1f.out.includes('可带走的一句'), '--full 保留四问全文 + 核心两段');
+  ok(lastJson(r1f.out).shape === 'full', '--full 回报 full 形态');
 
   // 3. 长度上限：按整件截断并注明
   const r2 = await runDigest(['--date', DATE, '--data-dir', dir, '--dry-run', '--max-chars', '200']);
-  ok(r2.code === 0 && r2.out.includes('件交付没有展开'), '超限按整件截断并注明');
+  ok(r2.code === 0 && /还有 \d+ 件没展开/.test(r2.out), '超限按整件截断并注明');
 
   // 4. webhook 通道
   const stub1 = await startStub();
@@ -99,20 +141,88 @@ async function main() {
   ok(stub1.hits.length === 1 && stub1.hits[0].method === 'POST', '恰好推送一次');
   const sent = JSON.parse(stub1.hits[0].body);
   ok(sent.msg_type === 'markdown' && sent.content.markdown.content.includes('交付明细'), '飞书 markdown 消息体格式正确');
+
+  // 4b. 同一天重跑不再往群里灌第二条（有已推送标记就跳过）
+  const r3b = await runDigest(['--date', DATE, '--data-dir', dir, '--webhook', 'http://127.0.0.1:' + stub1.port + '/hook']);
+  ok(r3b.code === 0 && lastJson(r3b.out).skipped === 'already-pushed', '重跑同一天 → 跳过（不再重复推送）');
+  ok(stub1.hits.length === 1, '跳过时没有发第二次 HTTP');
+  const r3c = await runDigest(['--date', DATE, '--data-dir', dir, '--webhook', 'http://127.0.0.1:' + stub1.port + '/hook', '--force']);
+  ok(r3c.code === 0 && lastJson(r3c.out).posted === true && stub1.hits.length === 2, '--force 覆盖已推送标记');
   stub1.server.close();
 
   // 5. 飞书 App 通道（token → 群发现 → interactive 卡片）
   const stub2 = await startStub();
-  const r4 = await runDigest(['--date', DATE, '--data-dir', dir], {
+  const dirApp = makeDataDir();
+  const r4 = await runDigest(['--date', DATE, '--data-dir', dirApp], {
     FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stub2.port,
     FEISHU_APP_ID: 'app-id', FEISHU_APP_SECRET: 'app-secret'
   });
   ok(r4.code === 0 && lastJson(r4.out).ok === true, 'App 通道推送成功');
-  const msgPost = stub2.hits.find((x) => x.url.startsWith('/open-apis/im/v1/messages'));
+  const msgPost = stub2.hits.find((x) => x.method === 'POST' && x.url.startsWith('/open-apis/im/v1/messages'));
   ok(msgPost.url.includes('receive_id_type=chat_id'), 'App 通道按群发消息');
   const card = JSON.parse(JSON.parse(msgPost.body).content);
   ok(card.header.title.content === '复盘日报 ' + DATE && card.elements[0].content.includes('交付明细'), 'interactive 卡片带标题与正文');
-  stub2.server.close();
+
+  // 5a. 群发现：机器人进多个群时按名字挑，不取第一个（以前会发到无关群）
+  const stubMany = await startStub({ chats: [{ chat_id: 'oc_other', name: '产品讨论' }, { chat_id: 'oc_fupan', name: '复盘日报群' }] });
+  const dirMany = makeDataDir();
+  const r4many = await runDigest(['--date', DATE, '--data-dir', dirMany], {
+    FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stubMany.port, FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b'
+  });
+  const sentMany = stubMany.hits.filter((x) => x.method === 'POST' && x.url.indexOf('/messages') >= 0).map((x) => JSON.parse(x.body).receive_id);
+  ok(r4many.code === 0 && sentMany.length === 1 && sentMany[0] === 'oc_fupan', '多群时按名字选对群（不取第一个）');
+  stubMany.server.close();
+
+  // 5b. 群发现：分页翻完再判 + 名字不唯一时报错而不是瞎发
+  const stubPage = await startStub({ pagedChats: true, chats: [{ chat_id: 'oc_a', name: '别的群' }, { chat_id: 'oc_fupan', name: '复盘日报群' }] });
+  const dirPage = makeDataDir();
+  const r4page = await runDigest(['--date', DATE, '--data-dir', dirPage], {
+    FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stubPage.port, FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b'
+  });
+  ok(r4page.code === 0 && stubPage.hits.filter((x) => x.method === 'POST' && x.url.indexOf('/messages') >= 0).length === 1, '目标群在第二页也能找到');
+  stubPage.server.close();
+
+  const stubTwo = await startStub({ chats: [{ chat_id: 'oc_1', name: '复盘日报群A' }, { chat_id: 'oc_2', name: '复盘日报群B' }] });
+  const dirTwo = makeDataDir();
+  const r4two = await runDigest(['--date', DATE, '--data-dir', dirTwo], {
+    FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stubTwo.port, FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b'
+  });
+  ok(r4two.code === 1 && /FUPAN_FEISHU_CHAT_ID/.test(lastJson(r4two.out).error || '') && stubTwo.hits.filter((x) => x.method === 'POST' && x.url.indexOf('/messages') >= 0).length === 0, '同名群不止一个 → 报错退出，不瞎发');
+  stubTwo.server.close();
+
+  // 5c. 错误信息可诊断 + 消息不重复发
+  const stub401 = await startStub({ token401: true });
+  const dir401 = makeDataDir();
+  const r401 = await runDigest(['--date', DATE, '--data-dir', dir401], {
+    FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stub401.port, FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b'
+  });
+  ok(r401.code === 1 && /HTTP 401/.test(lastJson(r401.out).error || ''), 'token 失败带上状态码（不再是 token error: undefined）');
+  stub401.server.close();
+
+  const stub500 = await startStub({ msg500: true });
+  const dir500 = makeDataDir();
+  const r500 = await runDigest(['--date', DATE, '--data-dir', dir500], {
+    FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stub500.port, FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b'
+  });
+  const posts500 = stub500.hits.filter((x) => x.method === 'POST' && x.url.indexOf('/messages') >= 0).length;
+  ok(r500.code === 1 && posts500 === 1, '消息 5xx 不重发（重发会在群里留两条）');
+  ok(!fs.existsSync(path.join(dir500, 'pushed', DATE + '.json')), '全片失败不写已推送标记（下次可补发）');
+  stub500.server.close();
+
+  // 5d. 分片：一条消息的预算，不是整份日报的预算
+  const stubChunk = await startStub();
+  const dirChunk = makeDataDir();
+  const rChunk = await runDigest(['--date', DATE, '--data-dir', dirChunk, '--max-chars', '120'], {
+    FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stubChunk.port, FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b'
+  });
+  const chunkPosts = stubChunk.hits.filter((x) => x.method === 'POST' && x.url.indexOf('/messages') >= 0);
+  const titles = chunkPosts.map((x) => JSON.parse(JSON.parse(x.body).content).header.title.content);
+  const bodies = chunkPosts.map((x) => JSON.parse(JSON.parse(x.body).content).elements[0].content);
+  ok(lastJson(rChunk.out).chunks > 1 && chunkPosts.length === lastJson(rChunk.out).chunks, '超长日报拆成多片逐片发送');
+  ok(titles.every((t, i) => t.indexOf('（' + (i + 1) + '/' + chunkPosts.length + '）') >= 0), '每片标题带 i/N');
+  ok(bodies.every((b) => b.length <= 120), '每片都不超过单条预算');
+  ok(lastJson(rChunk.out).ok === true, '分片全部成功才报 ok');
+  stubChunk.server.close();
 
   // 5b. 凭据外置：data-dir 下的 feishu.env 生效（凭据不写进 .cmd 脚本）
   const stub3 = await startStub();
@@ -133,6 +243,62 @@ async function main() {
   ok(r5.code === 1 && lastJson(r5.out).error === 'no-push-channel', '无通道 → exit 1 + no-push-channel');
   ok(!r5.out.includes('▍交付明细'), '无通道时 stdout 不含日报正文');
 
+
+  // 7. 补发（v0.10）：日期从数据倒推，不看钟点
+  const fmtDay = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const nowD = new Date();
+  const day0 = fmtDay(nowD);
+  const day1 = fmtDay(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 1));
+  const day2 = fmtDay(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 2));
+  const dirCu = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-b-cu-'));
+  fs.mkdirSync(path.join(dirCu, 'reports'), { recursive: true });
+  for (const d of [day0, day1, day2]) {
+    fs.writeFileSync(path.join(dirCu, 'reports', d + '.json'), JSON.stringify({
+      date: d, reports: [{ id: d + '_x', title: '补发用 ' + d, created_at: d + 'T03:00:00.000Z', summary: '一句话', stages: { what: '什么' }, methodology_tags: [], load_bearing: [] }]
+    }, null, 2));
+  }
+  fs.mkdirSync(path.join(dirCu, 'pushed'), { recursive: true });
+  fs.writeFileSync(path.join(dirCu, 'pushed', day1 + '.json'), JSON.stringify({ at: '2026-01-01T00:00:00Z', chunks: 1, sent: [0] }));
+  const stubCu = await startStub();
+  const cuEnv = { FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stubCu.port, FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b' };
+  const cuPosts = () => stubCu.hits.filter((x) => x.method === 'POST' && x.url.indexOf('/messages') >= 0);
+  const rCu = await runDigest(['--catch-up', '--catch-up-days', '2', '--data-dir', dirCu], cuEnv);
+  const cuTitles = cuPosts().map((x) => JSON.parse(JSON.parse(x.body).content).header.title.content);
+  ok(rCu.code === 0 && cuTitles.length === 2, '补发：窗口 3 天里只发没有标记的 2 天');
+  ok(cuTitles.indexOf('复盘日报 ' + day0) >= 0 && cuTitles.some((t) => t.indexOf('复盘日报 ' + day2 + '（补发）') === 0), '当天用正常标题，历史日标（补发）');
+  ok(!cuTitles.some((t) => t.indexOf(day1) >= 0), '已有标记的日子不补发');
+  const cuSum = lastJson(rCu.out);
+  ok(cuSum.catchUp === true && cuSum.posted === 2 && cuSum.skipped.some((s) => s.indexOf(day1) >= 0), '补发回报：逐日结果 + 跳过原因');
+  const beforeCu = stubCu.hits.length;
+  const rCu2 = await runDigest(['--catch-up', '--catch-up-days', '2', '--data-dir', dirCu], cuEnv);
+  ok(lastJson(rCu2.out).posted === 0 && stubCu.hits.length === beforeCu, '补发幂等：重跑一条都不发');
+  stubCu.server.close();
+
+  // 8. 群内去重（v0.10）：本地没标记，但群里已有这张卡（云端/另一台机器发过）→ 不发
+  const stubDd = await startStub({ historyNeedle: '复盘日报 ' + DATE });
+  const dirDd = makeDataDir();
+  const ddEnv = { FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stubDd.port, FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b' };
+  const rDd = await runDigest(['--date', DATE, '--data-dir', dirDd], ddEnv);
+  ok(lastJson(rDd.out).skipped === 'already-in-group' && stubDd.hits.filter((x) => x.method === 'POST' && x.url.indexOf('/messages') >= 0).length === 0, '群里已有今日卡片 → 不重复推送');
+  ok(fs.existsSync(path.join(dirDd, 'pushed', DATE + '.json')), '去重命中后补写本地标记（下次连查都不查）');
+  ok(JSON.parse(fs.readFileSync(path.join(dirDd, 'pushed', DATE + '.json'), 'utf8')).via === 'dedupe-group', '标记注明来源是群内去重');
+  stubDd.server.close();
+
+  // 8b. 去重查不到（没权限/网络）→ 照常发：宁重发不漏发
+  const stub403 = await startStub({ history403: true });
+  const dir403 = makeDataDir();
+  const r403 = await runDigest(['--date', DATE, '--data-dir', dir403], { FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stub403.port, FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b' });
+  const j403 = lastJson(r403.out);
+  ok(r403.code === 0 && j403.posted === true, '去重检查失败不拦发送（宁重发不漏发）');
+  ok(j403.dedupe && j403.dedupe.checked === false && /99991672/.test(j403.dedupe.errCode || ''), '回报去重不可用的原因（带飞书错误码）');
+  stub403.server.close();
+
+  // 8c. --no-dedupe 完全不查群历史（省一次 API 调用）
+  const stubNoDd = await startStub();
+  const dirNoDd = makeDataDir();
+  const rNoDd = await runDigest(['--date', DATE, '--data-dir', dirNoDd, '--no-dedupe'], { FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stubNoDd.port, FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b' });
+  ok(rNoDd.code === 0 && lastJson(rNoDd.out).posted === true && !stubNoDd.hits.some((x) => x.method === 'GET' && x.url.indexOf('/messages') >= 0), '--no-dedupe 不查群历史，直接发');
+  stubNoDd.server.close();
   console.log('SEAM B: ' + passed + ' PASS');
   process.exit(0);
 }

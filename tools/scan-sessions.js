@@ -46,18 +46,40 @@ function zstdCliAvailable() {
   }
   return zstdCliState === 'ok';
 }
+/* zstd 帧魔数 0x28B52FFD。数一下有几个：多帧文件用单帧 zlib 解码只会拿到开头，
+   而开头恰好也是合法 JSONL —— 校验无法识别，于是整场对话被静默读成"0 轮工具调用"。 */
+function countZstdFrames(buf) {
+  let n = 0;
+  for (let i = 0; i + 3 < buf.length; i++) {
+    if (buf[i] === 0x28 && buf[i + 1] === 0xB5 && buf[i + 2] === 0x2F && buf[i + 3] === 0xFD) n++;
+  }
+  return n;
+}
+
 function decodeSessionFile(file) {
+  const buf = fs.readFileSync(file);
+  const frames = countZstdFrames(buf);
   if (zstdCliAvailable()) {
     const r = cp.spawnSync('zstd', ['-dc', file], { maxBuffer: 1024 * 1024 * 1024 });
-    if (r.status !== 0 || !r.stdout) throw new Error('zstd CLI 解码失败: ' + (r.stderr ? r.stderr.toString().slice(0, 120) : 'exit ' + r.status));
-    return { text: r.stdout.toString('utf8'), via: 'cli' };
+    const out = r.stdout ? r.stdout.toString('utf8') : '';
+    if (r.status === 0 && out) return { text: out, via: 'cli', frames: frames };
+    /* 会话正在写入时 CLI 会以 "premature end" 退出，但已经解出来的完整行是真的：
+       整份丢掉等于把"刚干完活"的会话判成无需复盘（最该回填的那种）。 */
+    if (out && out.indexOf('\n') > 0) {
+      const cut = out.slice(0, out.lastIndexOf('\n') + 1);
+      if (cut.trim()) return { text: cut, via: 'cli-partial', frames: frames, truncatedPossible: true };
+    }
+    throw new Error('zstd CLI 解码失败: ' + (r.stderr ? r.stderr.toString().slice(0, 120) : 'exit ' + r.status));
   }
-  const one = zlib.zstdDecompressSync(fs.readFileSync(file)).toString('utf8');
+  if (frames > 1) {
+    throw new Error('多帧会话（' + frames + ' 帧）且没有 zstd CLI：单帧解码只能读开头，宁可标"读不出"也不假装读完（把 zstd 放上 PATH 或设 FUPAN_ZSTD）');
+  }
+  const one = zlib.zstdDecompressSync(buf).toString('utf8');
   const lines = one.split('\n');
   let ok = lines.length > 1 && one.endsWith('\n');
   if (ok) { try { JSON.parse(lines[lines.length - 2]); } catch (e) { ok = false; } }
   if (!ok) throw new Error('无 zstd CLI 且 zlib 单帧解码不完整（疑似多帧会话被截断）');
-  return { text: one, via: 'zlib-single-frame', truncatedPossible: true };
+  return { text: one, via: 'zlib-single-frame', frames: frames, truncatedPossible: true };
 }
 
 function textOfContent(content) {
@@ -124,20 +146,17 @@ function scanSessionDir(dir) {
   return s;
 }
 
+/* 已有复盘的索引也走 server/storage.js：老日文件与新布局（每交付一文件）都能读，
+   扫描器不会因为别人换了存储布局就把「已有复盘」判成「缺复盘」。 */
 function loadFupanIndex(dataDir) {
   const bySession = new Map(); const orphans = []; let total = 0;
-  const dir = path.join(dataDir, 'reports');
-  if (!fs.existsSync(dir)) return { bySession, orphans, total };
-  for (const f of fs.readdirSync(dir)) {
-    if (!f.endsWith('.json')) continue;
-    let d; try { d = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch (e) { continue; }
-    for (const r of (d.reports || [])) {
-      total++;
-      const sid = r.session || '';
-      if (!sid) { orphans.push({ id: r.id, file: f }); continue; }
-      if (!bySession.has(sid)) bySession.set(sid, []);
-      bySession.get(sid).push(r.id);
-    }
+  const res = require('../server/storage').open(dataDir).query({ limit: 1000000 });
+  for (const r of res.reports) {
+    total++;
+    const sid = r.session || '';
+    if (!sid) { orphans.push({ id: r.id, file: r.date }); continue; }
+    if (!bySession.has(sid)) bySession.set(sid, []);
+    bySession.get(sid).push(r.id);
   }
   return { bySession, orphans, total };
 }
@@ -212,4 +231,5 @@ function main() {
     console.error('JSON 明细已写入 ' + args.json);
   }
 }
-main();
+if (require.main === module) main();
+else module.exports = { countZstdFrames: countZstdFrames, decodeSessionFile: decodeSessionFile, verdictOf: verdictOf };
