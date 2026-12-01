@@ -16,7 +16,8 @@ function git(cwd, args) {
 }
 function maybeSkip() {
   const r = spawnSync('git', ['--version'], { encoding: 'utf8' });
-  return r.status !== 0;
+  if (r.error) return '无法启动 git（' + (r.error.code || r.error.message) + '）：环境阻止了子进程，不是本机缺 git';
+  return r.status !== 0 ? '本机没有 git' : null;
 }
 
 /* 造一对仓库：origin（bare）+ data（工作区），data 的 origin 指向 bare */
@@ -37,7 +38,8 @@ async function main() {
   let passed = 0;
   const ok = (cond, label) => { assert.ok(cond, label); passed++; };
 
-  if (maybeSkip()) { console.log('SEAM H: SKIP（本机没有 git）'); process.exit(0); }
+  const skipReason = maybeSkip();
+  if (skipReason) { console.log('SEAM H: SKIP（' + skipReason + '）'); process.exit(0); }
 
   // 1. 没配仓库：零开销跳过，不报错
   const plain = tmp('fupan-plain-');

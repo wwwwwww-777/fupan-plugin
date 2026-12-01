@@ -57,12 +57,18 @@ function readToken(dataDir) {
 function git(dataDir, args, timeoutMs) {
   const net = ['push', 'pull', 'fetch', 'ls-remote'].includes(args[0]);
   const token = net ? readToken(dataDir) : null;
-  const auth = token
-    ? ['-c', 'http.extraheader=Authorization: Basic ' + Buffer.from('x-access-token:' + token).toString('base64')]
-    : [];
-  const r = spawnSync('git', ['-C', dataDir].concat(auth, args), {
+  /* 凭据走 GIT_CONFIG_COUNT 环境变量、不拼进 argv：-c http.extraheader=... 会出现在
+     ps / 任务管理器 / cmd 历史里，等于把 token 打印给同机任何进程看。
+     GIT_CONFIG_* 是 git 2.31+ 的官方环境配置通道，只在这一次 spawn 里生效。 */
+  const extraEnv = { GIT_TERMINAL_PROMPT: '0' };
+  if (token) {
+    extraEnv.GIT_CONFIG_COUNT = '1';
+    extraEnv.GIT_CONFIG_KEY_0 = 'http.extraheader';
+    extraEnv.GIT_CONFIG_VALUE_0 = 'Authorization: Basic ' + Buffer.from('x-access-token:' + token).toString('base64');
+  }
+  const r = spawnSync('git', ['-C', dataDir].concat(args), {
     encoding: 'utf8', timeout: timeoutMs || 60000, windowsHide: true,
-    env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0' }),
+    env: Object.assign({}, process.env, extraEnv),
   });
   if (r.error) return { ok: false, error: 'git ' + args[0] + ': ' + r.error.message };
   if (r.status !== 0) return { ok: false, error: ('git ' + args[0] + ' 退出 ' + r.status + ': ' + String(r.stderr || r.stdout || '').trim()).slice(0, 400) };

@@ -246,9 +246,11 @@ async function check(dataDir, repo, token) {
   if (process.platform === 'win32') {
     const t = spawnSync('schtasks', ['/query', '/tn', 'FupanDigest', '/v', '/fo', 'LIST'], { encoding: 'utf8' });
     const out = String(t.stdout || '');
-    const next = (out.match(/Next Run Time:\s*(.+)/) || [])[1] || '';
-    const last = (out.match(/Last Run Time:\s*(.+)/) || [])[1] || '';
-    const res = (out.match(/Last Result:\s*(.+)/) || [])[1] || '';
+    /* schtasks 输出跟随系统语言：中文 Windows 是「下次运行时间:」，英文是 Next Run Time */
+    const pick = (labels) => { for (const re of labels) { const m = out.match(re); if (m) return String(m[1]).trim(); } return ''; };
+    const next = pick([/Next Run Time:\s*(.+)/, /下次运行时间[:：]\s*(.+)/]);
+    const last = pick([/Last Run Time:\s*(.+)/, /上次运行时间[:：]\s*(.+)/]);
+    const res = pick([/Last Result:\s*(.+)/, /上次结果[:：]\s*(.+)/]);
     push2('本机任务', t.status === 0 ? ('已注册；下次 ' + next.trim() + '；上次 ' + last.trim() + '（结果 ' + res.trim() + '）') : '未注册');
   }
   if (repo && token) {
