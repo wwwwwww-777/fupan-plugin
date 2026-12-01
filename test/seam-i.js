@@ -72,6 +72,10 @@ async function mcpPart() {
   ok(savedBody.warnings.join(' ').indexOf(PKG.version) >= 0, '未知参数告警里带上服务端版本（好判断是不是没重启）');
   ok(savedBody.server_version === PKG.version, '保存响应回带 server_version');
   ok(savedBody.schema_version === 2, '保存响应回带 schema_version');
+  const badSave = await call('tools/call', { name: 'save_report', arguments: { title: '', summary: 'x' } });
+  ok(badSave.isError === true && badSave.code === 'VALIDATION', '工具错误带稳定 code（校验失败 = VALIDATION），测试不必绑中文文案');
+  const badReject = await call('tools/call', { name: 'reject_report', arguments: { id: 'nope_123', reason: '格式不对' } });
+  ok(badReject.code === 'ID_FORMAT', 'id 格式错误有独立 code（ID_FORMAT，与 ID_NOT_FOUND 区分）');
 
   child.stdin.end();
   await new Promise((r) => child.on('exit', r));

@@ -268,9 +268,12 @@ function open(dataDir) {
     let skipped = 0;
     const corruptFiles = [];
     const dates = listDates();
+    /* sinceMs 过滤时顺带把日期范围之外的月份跳过：否则「近 60 天」也要 stat 全部历史文件 */
+    const sinceDate = sinceMs !== null ? (() => { const d = new Date(sinceMs); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })() : '';
     for (const date of dates) {
       if (from && date < from) continue;
       if (to && date > to) continue;
+      if (sinceDate && date < sinceDate) continue;
       const day = readDay(date);
       if (day.status === 'error') { skipped++; continue; }
       if (day.corrupt) { skipped += day.corrupt; for (const f of (day.corruptFiles || [])) corruptFiles.push(f); }

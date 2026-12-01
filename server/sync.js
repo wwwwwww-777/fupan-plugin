@@ -101,7 +101,14 @@ function syncNow(dataDir, opts) {
     return res;
   }
   /* 首次推送要把整个数据目录的 pack 传上去，慢网/代理下 45s 远远不够（实测 >120s），给 3 分钟 */
-  const push = git(dataDir, ['push', '-q', 'origin', 'HEAD'], remaining(opts.timeoutMs || 180000));
+  let push = git(dataDir, ['push', '-q', 'origin', 'HEAD'], remaining(opts.timeoutMs || 180000));
+  /* 云端日报 workflow 每天 21:00 也会推 main（回写 pushed 账本）。它先推时本机 commit 就落后，
+     push 会被 non-fast-forward 拒绝；不先 rebase 的话数据永远卡在本机，之后每次保存都继续失败。 */
+  if (!push.ok && /non-fast-forward|rejected|fetch first/i.test(push.error)) {
+    const pull = git(dataDir, ['pull', '--rebase', '-q', 'origin', 'main'], remaining(60000));
+    if (pull.ok) push = git(dataDir, ['push', '-q', 'origin', 'HEAD'], remaining(opts.timeoutMs || 180000));
+    else push = { ok: false, error: 'push 被拒后 pull --rebase 失败：' + pull.error };
+  }
   const res = push.ok
     ? { ok: true, pushed: true, committed: dirty }
     : { ok: false, pushed: false, committed: dirty, error: push.error };

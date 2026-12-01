@@ -20,13 +20,13 @@ AI 使用者的普遍痛点：**结果留下了，过程蒸发了**。哪里报�
 |---|---|---|
 | A 模型工具面·写 | MCP `save_report`（校验 + 篇幅预算告警 + 幂等 + 损坏文件隔离 + 回填 date + `id` 覆写 + 来源/时间轴 + 会话锁 + `evidence` 凭据） | seam-a · 89 断言 |
 | A2 模型工具面·读 | MCP `list_reports`（区间/会话过滤 + 告警） | seam-a-list · 10 断言 |
-| B 日报出口 | 零依赖 CLI（三层式：概览 / 每件一行 / 关键选择 / 今日方法）+ 飞书双通道（已推送标记 + 分片 + 按名选群 + 按数据补发 --catch-up + 群内去重 --dedupe） | seam-b · 53 断言 |
+| B 日报出口 | 零依赖 CLI（三层式：概览 / 每件一行 / 关键选择 / 今日方法）+ 飞书双通道（已推送标记 + 分片 + 按名选群 + 按数据补发 --catch-up + 群内去重 --dedupe） | seam-b · 56 断言 |
 | C 视图模型 | 纯函数 `buildViewModel` + 一句话结论/受控方法词表（面板与工具共用） | seam-c · 21 断言 |
 | D 面板宿主 API | 环回 HTTP（loopback + 同源 Origin 校验 + 未推送日子 pending + 一键补发 POST /catch-up） | seam-d · 18 断言 |
 | E 浏览器半 | `--dsw-*` 主题 token 滑出面板（本对话/全部范围切换，回看窗口 365 天；展开含「证据」行） | seam-e · 15 断言 |
 | F 兜底扫描 | `tools/scan-sessions.js` 判定漏网交付（多帧 zstd 识别）+ `tools/backfill-reports.js` 统一导入 | seam-f · 20 断言 |
 | G 存储层 | `server/storage.js`（每交付一文件 + 老日文件兼容）+ `tools/migrate-reports.js` | seam-g · 20 断言 |
-| H 数据同步 | `server/sync.js`（保存后 debounce 推私有仓库；凭据/日志/锁永不入库；失败只告警）+ `tools/setup-cloud-digest.js` | seam-h · 24 断言 |
+| H 数据同步 | `server/sync.js`（保存后 debounce 推私有仓库；non-fast-forward 自动 rebase 重试；凭据/日志/锁永不入库；失败只告警）+ `tools/setup-cloud-digest.js` | seam-h · 29 断言 |
 | I 健壮性 | 畸形 JSON 行回 `-32700`、未知参数告警带版本、`/health` 自检、截断显式（`truncated`/`total`） | seam-i · 19 断言 |
 | J 运维工具 | `tools/doctor.js` 体检 + `tools/check.js` 静态门禁 + `install-schedule.js` 跨平台定时任务 + 云端 setup | seam-j · 29 断言 |
 
@@ -162,7 +162,7 @@ node tools/backfill-reports.js manifest.json            # 加 --dry-run 先看
 
 ## 测试
 
-十条缝 321 个断言全绿（node ≥22.15 全量；node 18/20 上 seam-f 明确 SKIP 后为 301）（真实子进程 + 真实 stub HTTP 接收器，非内存 mock；seam-e 为假 ModuleLoader/假 react 冒烟；seam-f 为临时会话目录 fixture，含双帧 zstd 走 CLI 回退路径；seam-h 用真实 bare 仓库验证推送与凭据不外泄）：
+十条缝 328 个断言全绿（node ≥22.15 全量；node 18/20 上 seam-f 明确 SKIP 后为 308）（真实子进程 + 真实 stub HTTP 接收器，非内存 mock；seam-e 为假 ModuleLoader/假 react 冒烟；seam-f 为临时会话目录 fixture，含双帧 zstd 走 CLI 回退路径；seam-h 用真实 bare 仓库验证推送与凭据不外泄）：
 
 ```
 npm test
@@ -223,6 +223,8 @@ v0.11 把分数做到 66，用户看完还是那句「拿不到最核心的东�
 
 起点是一次实测：135 份复盘里 **124 份没有 summary**（92%）、**why 合规的只有 2 份（1%）**、**70 份声称「验证通过」却没有凭据**。
 问题不是模型写得差，而是规范一路在演进（v0.6 预算、v0.9 凭据），老数据还停在旧文体——**没有度量，就没人知道哪份好哪份差**。
+
+> 下面几段是 **v0.11 当时**的状态（六维分在 `server/quality.js`）；v0.12 起质量分迁到 `server/rules.js`，现为八维 100 分（含 pivot/insight），以「质量分」一节为准。
 
 - **质量分**（`server/quality.js`）：六维可机器判定——结构 15 / 结论 20 / 预算 20 / why 格式 20 / 凭据 15 / 反套话 10。保存时算分并写进报告，返回体里带 `quality.dims` 与 `issues`（写的人当场知道哪维扣分）；面板卡片头显示「质量 62」，低于 60 加粗。边界写死在代码注释里：只判「能不能读、可不可复核、有没有具体对象」，**不判观点对不对**——那只有人能给。
 - **存量体检** `tools/score-reports.js`：给已有报告补 `quality`（只加字段、原样写回），输出分布与最差十份。实测基线：平均 **57** 分，0-39 档 6 份 / 40-59 档 85 份 / 60-79 档 39 份 / 80-100 档 5 份。
@@ -360,6 +362,8 @@ v0.6 上线后第一次在运行中的实例里验收，量出来一件真事：
 断言总数 **321**（A 89 / A-LIST 10 / C 21 / D 18 / E 15 / F 20 / G 20 / H 24 / I 19 / J 29 / B 56）。
 CI（`.github/workflows/ci.yml`）在 ubuntu / windows × node 18 / 20 / 22 上跑 `npm test` 与 `npm run check`；
 node <22.15 没有内置 zstd，seam-f 会明确 SKIP（不是失败），zstd 会话扫描能力由 node 22 那组覆盖。
+
+> 仓库布局：数据在 `main`（`reports/` + `pushed/` 账本 + `.digest/` 云端副本），插件源码在 `plugin` 分支（CI 在此跑）；两条历史独立，不能直接 merge，改动走 `git push origin main:plugin`。私有仓库的分支保护需要 GitHub Pro，本仓库未开，靠流程约束：工具链从不 force push、不删分支。
 
 **生效方式**：MCP 那半与面板宿主都要重启 `dsh web`；`/health` 随宿主重启出现。ADR 见 `docs/adr/0007-process-boundary-and-self-check.md`。
 

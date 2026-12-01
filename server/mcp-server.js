@@ -150,6 +150,9 @@ function lintReport(r, warns) {
   return rules.lint(r, warns);
 }
 
+/* 工具错误统一带稳定 code 字段：测试与宿主优先断言 code，不再依赖中文文案措辞。 */
+function toolError(code, text) { return { isError: true, code: code, content: [{ type: 'text', text: text }] }; }
+
 /* 读一个日文件。三种结果必须分开：
    - missing：从没存过 → 可以安全新建
    - ok     ：正常
@@ -271,7 +274,7 @@ function handleSave(args) {
     }
     if (args.date === undefined && idDay) date = idDay;
   }
-  if (errs.length) return { isError: true, content: [{ type: 'text', text: '校验失败：' + errs.join('；') }] };
+  if (errs.length) return toolError('VALIDATION', '校验失败：' + errs.join('；'));
   const given = new Set(Object.keys(args || {}));
   return withDayLock(date, () => saveLocked(r, date, warns, given));
 }
@@ -281,7 +284,7 @@ function saveLocked(r, date, warns, given) {
   given = given || new Set();
   let read = readDay(date);
   if (read.status === 'error') {
-    return { isError: true, content: [{ type: 'text', text: '读 ' + date + ' 的存储失败：' + read.error + '（这次没有写入，避免覆盖掉读不出来的东西）' }] };
+    return toolError('READ_FAILED', '读 ' + date + ' 的存储失败：' + read.error + '（这次没有写入，避免覆盖掉读不出来的东西）');
   }
   /* 老日文件还在：写之前先惰性拆成每交付一文件（原文件进 reports/_legacy/，字节保留）。
      拆完写入路径就统一了——覆写、去重都只面对"一份交付一个文件"。 */
@@ -398,7 +401,7 @@ function handleList(args) {
   if (args.to !== undefined && !DATE_RE.test(String(args.to))) errs.push('to 须为 YYYY-MM-DD');
   if (args.from && args.to && String(args.from) > String(args.to)) errs.push('from 晚于 to：这样查一定是 0 条，别当成"那天没有复盘"');
   if (args.limit !== undefined && (typeof args.limit !== 'number' || !(args.limit > 0))) errs.push('limit 必须是正数');
-  if (errs.length) return { isError: true, content: [{ type: 'text', text: '校验失败：' + errs.join('；') }] };
+  if (errs.length) return toolError('VALIDATION', '校验失败：' + errs.join('；'));
   const loaded = loadReports(args, warns);
   const reports = loaded.reports;
   const viewModel = vm.buildViewModel(reports);
@@ -426,7 +429,8 @@ const REJECT_DESCRIPTION = '【复盘·打回】读者认为某份复盘不该�
 const HINT_LIMIT = 3;
 /* 最近被打回的理由：只回理由文本，不回 id——写的人需要的是「别这么写」，不是一条条去对账 */
 function recentRejectHints() {
-  const res = store.query({ limit: 500 });
+  /* 最近 3 条读者反馈只需要看近期：按 60 天窗口扫，避免每次保存都 stat 全部历史文件 */
+  const res = store.query({ sinceMs: Date.now() - 60 * 86400000 });
   return (res.reports || [])
     .filter((r) => r && r.rejected && r.rejected.reason)
     .sort((a, b) => String(b.rejected.at || '').localeCompare(String(a.rejected.at || '')))
@@ -441,9 +445,9 @@ function handleReject(args) {
   if (!id) errs.push('缺 id');
   if (!reason) errs.push('缺 reason：说清「为什么这条不该进复盘」');
   if (reason.length > 200) errs.push('reason ' + reason.length + ' 字，超过 200：一句话点出问题即可');
-  if (errs.length) return { isError: true, content: [{ type: 'text', text: '校验失败：' + errs.join('；') }] };
+  if (errs.length) return toolError('VALIDATION', '校验失败：' + errs.join('；'));
   const idDay = store.idDate(id);
-  if (!idDay) return { isError: true, content: [{ type: 'text', text: '没找到复盘 id ' + id + '（应为 <日期>_<16位hash>，可用 list_reports 确认真实 id）' }] };
+  if (!idDay) return toolError('ID_FORMAT', '没找到复盘 id ' + id + '（应为 <日期>_<16位hash>，可用 list_reports 确认真实 id）');
   /* 打回也是读-改-写：和 save_report 共用同一把日锁，否则并发覆写会吞掉 rejected */
   let next;
   try {
@@ -455,9 +459,9 @@ function handleReject(args) {
       return updated;
     });
   } catch (e) {
-    return { isError: true, content: [{ type: 'text', text: '写回打回标记失败：' + (e && e.message ? e.message : String(e)) }] };
+    return toolError('WRITE_FAILED', '写回打回标记失败：' + (e && e.message ? e.message : String(e)));
   }
-  if (!next) return { isError: true, content: [{ type: 'text', text: '没找到复盘 id ' + id + '：先用 list_reports 确认真实 id' }] };
+  if (!next) return toolError('ID_NOT_FOUND', '没找到复盘 id ' + id + '：先用 list_reports 确认真实 id');
   sync.scheduleSync(DATA_DIR);
   return { content: [{ type: 'text', text: JSON.stringify({ ok: true, id, rejected: next.rejected }) }] };
 }
@@ -507,9 +511,9 @@ rl.on('line', (raw) => {
       if (toolName === 'save_report') return reply({ result: handleSave(args) });
       if (toolName === 'list_reports') return reply({ result: handleList(args) });
       if (toolName === 'reject_report') return reply({ result: handleReject(args) });
-      return reply({ result: { isError: true, content: [{ type: 'text', text: '未知工具：' + toolName }] } });
+      return reply({ result: toolError('UNKNOWN_TOOL', '未知工具：' + toolName) });
     } catch (e) {
-      return reply({ result: { isError: true, content: [{ type: 'text', text: '处理失败：' + (e && e.message ? e.message : String(e)) }] } });
+      return reply({ result: toolError('INTERNAL', '处理失败：' + (e && e.message ? e.message : String(e))) });
     }
   }
   return reply({ error: { code: -32601, message: 'Method not found: ' + method } });

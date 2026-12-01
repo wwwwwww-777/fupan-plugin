@@ -149,6 +149,11 @@ function renderItem(index, r) {
   if (String(r.insight || '').trim()) out.push.apply(out, stageLines('可带走的一句', String(r.insight).trim(), 1));
   /* 证据也要进归档形态：面板与「复制 Markdown」都有，--full 不该少 */
   if (String(r.evidence || '').trim()) out.push.apply(out, stageLines('证据', String(r.evidence).trim(), 2));
+  /* 质量分：归档要能直接读出「这份值不值得看」，问题项最多列两条 */
+  if (r.quality && typeof r.quality.score === 'number') {
+    const iss = (r.quality.issues || []).slice(0, 2).join('；');
+    out.push('质量：' + r.quality.score + ' / 100' + (iss ? '（' + iss + '）' : ''));
+  }
   return out;
 }
 

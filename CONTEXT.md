@@ -137,8 +137,12 @@ _Avoid_: 在调用点再写一次判定（v0.12 的 why 正则就这么漂移过
 
 **数据契约（schema）**: 记录里的 `schema` 字段（当前 2）。写入口自动盖章，读到旧版本就地升级（幂等、只加字段、只读环境写回失败不影响读）。字段演进不再靠猜。
 
-**体检（tools/doctor.js）**: 一条命令 17 项：运行时、数据目录、损坏文件、契约缺口、残留锁、errors.log、凭据三处、同步、云端 workflow 与槽位、发送账本。硬问题退出码 1。
+**体检（tools/doctor.js）**: 一条命令 18 项：运行时（含 zstd 解码能力）、数据目录、损坏文件、契约缺口、残留锁、errors.log、凭据三处、同步、云端 workflow 与槽位、发送账本。硬问题退出码 1。
 
 **续发（partial resume）**: 日报分片发到一半失败时，marker 记 `complete:false` + 已发分片；下次运行只补没发的，并跳过群内去重（那半篇是自己发的）。返回体带 `sentChunks` / `partial` / `resumed`。
 
 **跨平台安装器**: `tools/install-schedule.js` 按平台生成调度条目（schtasks / launchd / crontab），生成函数是纯函数，重复安装幂等。**不再用 conhost --headless**。
+
+**工具错误 code**: `save_report` / `reject_report` 等工具的错误返回带稳定 `code`（VALIDATION / ID_FORMAT / ID_NOT_FOUND / READ_FAILED / WRITE_FAILED / UNKNOWN_TOOL / INTERNAL）。测试与宿主优先断言 code，中文文案可改。
+
+**面板会话来源**: 依次取宿主 `props.sessionId` → URL `?session=`/`#session=` → `window.__FUPAN_SESSION_ID__`；都没有就只给「全部」范围。

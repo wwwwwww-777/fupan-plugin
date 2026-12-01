@@ -94,7 +94,11 @@ function buildViewModel(reports) {
   const byDay = new Map();
   const tags = new Set();
   for (const r of reports) {
-    const day = r.date || String(r.id || '').split('_')[0] || '';
+    /* 分组日与日报聚合口径对齐：occurred_at 优先，其次 created_at 的日期，最后才用文件日期。
+       否则「date 与 occurred_at 不同天」的稿子会在面板与日报里落到两天。 */
+    const stamp = String(r.occurred_at || r.created_at || '');
+    const stampDay = /^\d{4}-\d{2}-\d{2}/.test(stamp) ? stamp.slice(0, 10) : '';
+    const day = stampDay || r.date || String(r.id || '').split('_')[0] || '';
     if (!byDay.has(day)) byDay.set(day, []);
     byDay.get(day).push(r);
     for (const t of (r.methodology_tags || [])) tags.add(t);

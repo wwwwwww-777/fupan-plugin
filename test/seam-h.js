@@ -121,6 +121,27 @@ async function main() {
   ok(sync.GITIGNORE.indexOf('github.env') >= 0, 'github.env 在 GITIGNORE 里');
   ok(sync.GITIGNORE.indexOf('feishu.env') >= 0, 'feishu.env 仍在 GITIGNORE 里');
 
+  // 8. 云端先推（pushed 账本）：本机 push 被 non-fast-forward 拒绝后自动 pull --rebase 再重试
+  const ahead = makePair();
+  sync.syncNow(ahead.data, { message: 'sync test base' });
+  const other = tmp('fupan-cloud-');
+  fs.mkdirSync(other, { recursive: true });
+  const clone = spawnSync('git', ['clone', '-q', ahead.origin, other], { encoding: 'utf8' });
+  ok(clone.status === 0, '准备好「云端」克隆');
+  git(other, ['checkout', '-q', '-B', 'main', 'origin/main']);
+  fs.mkdirSync(path.join(other, 'pushed'), { recursive: true });
+  fs.writeFileSync(path.join(other, 'pushed', 'ledger.json'), '{"x":1}');
+  git(other, ['add', 'pushed/ledger.json']);
+  git(other, ['-c', 'user.name=cloud', '-c', 'user.email=cloud@localhost', 'commit', '-q', '-m', 'cloud ledger']);
+  const cloudPush = git(other, ['push', '-q', 'origin', 'HEAD:main']);
+  ok(cloudPush.code === 0, '云端先把账本推上 origin（code=' + cloudPush.code + ' err=' + (cloudPush.err || '').slice(-300) + ' out=' + (cloudPush.out || '').slice(-100) + '）');
+  fs.writeFileSync(path.join(ahead.data, 'reports', '2026-01-22_c.json'), JSON.stringify({ id: '2026-01-22_c' }));
+  const r8 = sync.syncNow(ahead.data, { message: 'after cloud push' });
+  ok(r8.ok === true && r8.pushed === true, '云端先推后本机同步成功（non-fast-forward 时自动 pull --rebase）');
+  ok(git(ahead.origin, ['rev-list', '--count', 'main']).out === '3', 'origin 上：云端 1 + 本机 2 个提交');
+  const tree8 = git(ahead.origin, ['ls-tree', '-r', '--name-only', 'main']).out;
+  ok(tree8.indexOf('pushed/ledger.json') >= 0 && tree8.indexOf('reports/2026-01-22_c.json') >= 0, '云端账本与本机复盘都在 origin 上');
+
   console.log('SEAM H: ' + passed + ' PASS');
   process.exit(0);
 }
