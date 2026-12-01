@@ -8,6 +8,13 @@ const path = require('path');
 const zlib = require('zlib');
 const assert = require('assert');
 
+/* Node <22.15 没有 zlib.zstdCompressSync（zstd 内置解码是 22.15 才加的）。
+ * 没有它连样例会话都造不出来，明确 SKIP，别让 CI 在能力缺失的 Node 上误报功能坏。 */
+if (typeof zlib.zstdCompressSync !== 'function') {
+  console.log('SEAM F: SKIP（node ' + process.version + ' 无 zlib.zstdCompressSync：zstd 会话扫描需要 Node ≥22.15 或 PATH 上的 zstd CLI）');
+  process.exit(0);
+}
+
 const SCANNER = path.join(__dirname, '..', 'tools', 'scan-sessions.js');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-f-'));
 const SESS = path.join(TMP, 'sessions', '--D-test--');

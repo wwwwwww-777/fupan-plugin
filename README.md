@@ -156,13 +156,13 @@ node tools/scan-sessions.js --json scan.json --out scan.md
 node tools/backfill-reports.js manifest.json            # 加 --dry-run 先看
 ```
 
-- 扫描器读取方法：DSH 会话是 zstd 多帧流式 JSONL，Node zlib 只解得出第一帧，扫描器一律走 `zstd` CLI（缺失才降级 zlib 并明确标注）；run_code 脚本内的 `writeFileSync`/`mkdirSync` 也计入落盘证据
+- 扫描器读取方法：DSH 会话是 zstd 多帧流式 JSONL，Node zlib 只解得出第一帧，扫描器一律走 `zstd` CLI（缺失才降级 zlib 并明确标注）；**解码 zstd 需要 Node ≥22.15（内置）或 PATH 上有 zstd CLI**，更老的 Node 只能读单帧或直接标 decode-fail；run_code 脚本内的 `writeFileSync`/`mkdirSync` 也计入落盘证据
 - 导入器不复制 hash/校验逻辑——同内容幂等（duplicate），旧八阶段键原样保留并警告
 - 实际效果（2026-11-26 首跑）：142 个用户对话 → 63 建议回填 + 43 待判断 + 29 无需 + 3 已有，回填细节见当日复盘
 
 ## 测试
 
-十条缝 314 个断言全绿（真实子进程 + 真实 stub HTTP 接收器，非内存 mock；seam-e 为假 ModuleLoader/假 react 冒烟；seam-f 为临时会话目录 fixture，含双帧 zstd 走 CLI 回退路径；seam-h 用真实 bare 仓库验证推送与凭据不外泄）：
+十条缝 321 个断言全绿（node ≥22.15 全量；node 18/20 上 seam-f 明确 SKIP 后为 301）（真实子进程 + 真实 stub HTTP 接收器，非内存 mock；seam-e 为假 ModuleLoader/假 react 冒烟；seam-f 为临时会话目录 fixture，含双帧 zstd 走 CLI 回退路径；seam-h 用真实 bare 仓库验证推送与凭据不外泄）：
 
 ```
 npm test
@@ -358,7 +358,8 @@ v0.6 上线后第一次在运行中的实例里验收，量出来一件真事：
 新增 **缝 I**（19 断言）：畸形 JSON 行后 `ping` 仍有回包、未知参数告警含版本、`/health` 字段、缺省返回全部、非本机 403、跨源 403、未知路由 404、`truncated` 语义。
 
 断言总数 **321**（A 89 / A-LIST 10 / C 21 / D 18 / E 15 / F 20 / G 20 / H 24 / I 19 / J 29 / B 56）。
-CI（`.github/workflows/ci.yml`）在 ubuntu / windows × node 18 / 20 上跑全量 `npm test` 与 `npm run check`。
+CI（`.github/workflows/ci.yml`）在 ubuntu / windows × node 18 / 20 / 22 上跑 `npm test` 与 `npm run check`；
+node <22.15 没有内置 zstd，seam-f 会明确 SKIP（不是失败），zstd 会话扫描能力由 node 22 那组覆盖。
 
 **生效方式**：MCP 那半与面板宿主都要重启 `dsh web`；`/health` 随宿主重启出现。ADR 见 `docs/adr/0007-process-boundary-and-self-check.md`。
 
@@ -371,7 +372,7 @@ v0.13 修的是「出错时会怎样」，这一版修的是「越改越难改�
 | 同一件事两份实现 | 判分在 `quality.js`、告警在 `mcp-server.js`；why 的正则两处不一致 | `server/rules.js` 一张表：`id` + 维度 + 扣分 + 判定；`quality.js` 退化成转发；`lintReport` 正文 3.7K 字符换成一行 |
 | 测试断言中文文案 | 改一个词就挂一批断言 | 违规项带机器名（`pivot.missing`），测试断言 id |
 | 记录没有契约版本 | 137 份字段各不相同，升级只能猜 | `writeDelivery` 自动盖 `schema`；读到旧的就地升级（幂等，只加字段，只读环境也不影响读） |
-| 体检靠猜 | 凭据/同步/云端/残留锁要翻五个地方 | `node tools/doctor.js`：17 项，硬问题退出码 1，`--json` 可入 CI |
+| 体检靠猜 | 凭据/同步/云端/残留锁要翻五个地方 | `node tools/doctor.js`：18 项，硬问题退出码 1，`--json` 可入 CI |
 | 只能装 Windows | `.ps1` + `conhost.exe --headless` | `node tools/install-schedule.js`：Windows schtasks / macOS launchd / Linux crontab，纯函数可测、重复安装幂等 |
 | 半份日报卡死 | marker `sent` 非空就当已推送，剩下的分片永不补 | marker 增加 `complete`；续发跳过已发分片、跳过群内去重；返回 `sentChunks` / `partial` / `resumed` |
 | 面板每几秒重解析 137 份 JSON | 纯浪费 | 按 `mtime+size` 缓存解析结果，写/删即失效 |

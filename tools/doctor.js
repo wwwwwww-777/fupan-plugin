@@ -46,6 +46,19 @@ function doctor(opts) {
   const major = Number(process.versions.node.split('.')[0]);
   add(major >= 18 ? 'ok' : 'fail', 'runtime.node', 'node ' + process.version + (major >= 18 ? '' : '：需要 >= 18（用了 fetch / AbortSignal.timeout）'));
   add('ok', 'runtime.platform', process.platform + ' / ' + process.arch);
+  /* zstd 会话扫描能力：Node ≥22.15 内置 zlib.zstd*；更老的 Node 需要 PATH 上的 zstd CLI，
+     否则兜底扫描只能对 zstd 会话报 decode-fail —— 这是能力缺失，不该静默。 */
+  let zstdOk = false;
+  try { zstdOk = typeof require('zlib').zstdCompressSync === 'function'; } catch {}
+  if (zstdOk) {
+    add('ok', 'runtime.zstd', '内置 zstd 解码可用（node ' + process.version + '）');
+  } else {
+    let cli = false;
+    try { const v = require('child_process').spawnSync('zstd', ['--version'], { timeout: 10000 }); cli = v.status === 0; } catch {}
+    add(cli ? 'ok' : 'warn', 'runtime.zstd', cli
+      ? '通过 zstd CLI 解码会话'
+      : 'zstd 会话扫描不可用：node ' + process.version + ' < 22.15 且 PATH 无 zstd CLI（兜底扫描会标 decode-fail）');
+  }
   add('ok', 'runtime.version', '插件 ' + VERSION + '，数据契约 ' + SCHEMA);
 
   /* 2. 数据目录与内容 */
