@@ -6,8 +6,10 @@ occurred_at 空着让面板把它们全挤到导入日 11-26。save 路径和存
 否则漂移。
 
 ## 方案
-- rules.BACKFILL_PROVENANCE_RE = /回填|非当场/（只认这两个词：「扫描」「兜底」
-  在当场稿的出处里也会出现，认它们会误伤 live 稿）——save 推断与清洗工具共用。
+- rules.BACKFILL_PROVENANCE_RE = /非当场/（实测 111 份扫描稿全部含「非当场」；
+  「回填」「扫描」「兜底」在当场稿的出处里也会出现——比如一场「修好回填通道」的
+  交付——认它们会把 live 稿误判成 backfill、悄悄豁免核心字段纪律）——save 推断与
+  清洗工具共用。
 - save：漏传 source 且 provenance 匹配 → backfill + 告警；回填稿 occurred_at
   兜底为 date 零点（面板/日报归天不再看写入时刻）。
 - tools/clean-backfill-meta.js：存量清洗，幂等（第二遍零动作），timeline 记录
