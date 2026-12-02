@@ -41,6 +41,8 @@ function call(method, params) {
   });
 }
 const callTool = (name, args) => call('tools/call', { name, arguments: args });
+/* 带 _meta 的调用：模拟 dsh 的 MCP 客户端（宿主在每次 tools/call 注入调用方会话 id） */
+const callToolMeta = (name, args, sessionId) => call('tools/call', { name, arguments: args, _meta: { sessionId } });
 const readTool = (r) => JSON.parse(r.content[0].text);
 
 /* 「今天」与 server 同口径（北京日期）：CI 的 ubuntu runner 是 UTC，
@@ -84,6 +86,17 @@ async function main() {
   const stored = findRec(todayStr(), saved.id);
   ok(stored.title === '缝A交付' && stored.stages.what === '一句话', '标题与内容 trim 后落盘');
   ok(stored.session === SESSION, '缺省 session 用 DSH_SESSION_ID 兜底');
+
+  // -- v0.15.2 _meta 兜底：dsh 的 MCP 客户端在每次 tools/call 请求里注入 _meta.sessionId --
+  const metaSaved = readTool(await callToolMeta('save_report', {
+    title: '带 _meta 的保存',
+    summary: '宿主注入会话 id 的链路通了',
+    stages: { what: '模拟 dsh 在每次 tools/call 注入调用方会话 id。' },
+    provenance: 'seam-a 测试'
+  }, 'session-from-meta'));
+  ok(metaSaved.ok === true, '_meta 调用保存成功');
+  const metaStored = findRec(todayStr(), metaSaved.id);
+  ok(metaStored.session === 'session-from-meta', '_meta.sessionId 兜底：不传 session 归到调用方会话（优先于环境变量）');
 
   // -- v0.11 质量分：可机器判定的六维（结构/结论/预算/why格式/凭据/反套话） --
   ok(saved.quality && typeof saved.quality.score === 'number', '保存返回体带质量分');

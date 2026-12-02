@@ -61,7 +61,7 @@ const SAVE_DESCRIPTION = [
   '⑦ insight（可带走的判断，≤40 字）：一句下次遇到同类问题还能直接用的话。判据只有一个——换一个项目还成立吗？「云端定时器不准时，就把准点性外包给外部触发」成立；「21:00 不再依赖开机」不成立（那是功能，不是判断）。summary 是「能拿它做什么」，insight 是「下次怎么想」，两者不能一样。',
   '写作对象是「会用电脑但不搞开发」的读者：术语第一次出现就用一句话解释，跟着一次真实使用从头到尾走一遍。',
   'provenance 必填，链回对话轮次（如"用户「太散了」这条消息起的 6 轮对话"）。',
-  'session 填当前对话的真实会话 id（shell 环境变量 DSH_SESSION_ID）；留空时服务端会兜底，仍为空则面板看不到这份复盘。',
+  'session 一般不用填：dsh 调用本工具时会在请求 _meta 里自动带上当前对话的会话 id；只有回填历史会话等场景才需要显式传。',
   '兜底扫描回填历史会话时：额外传 date（YYYY-MM-DD，交付发生日，不能是未来）+ 该会话的真实 session id，把复盘落到交付当天而不是今天。',
   '改稿：把要改的那份的 id 一起传回来——整份替换内容、保留 id 与 created_at、追加 note 进 timeline，不新增一条。',
   '来源：当场写默认 source=live；事后补写历史交付必须 source=backfill，且只填 title + summary（不写四问散文，两种文体不混池）。漏传 source 但 provenance 自述「非当场生成」的，服务端按 backfill 收并告警说明。',
@@ -89,7 +89,7 @@ const SAVE_SCHEMA = {
     load_bearing: { type: 'array', items: { type: 'string' }, description: '承重段标记（四问键名子集；旧格式的 decision/iterations 等也接受）' },
     provenance: { type: 'string', description: '出处：链回对话轮次的描述' },
     methodology_tags: { type: 'array', items: { type: 'string' }, description: '可选方法标签（≤3 个，取自受控词表；供日报聚类）' },
-    session: { type: 'string', description: '会话标识：当前对话的真实会话 id（shell 环境变量 DSH_SESSION_ID 的值）——面板按它只显示本对话的交付；子代理代存时传原对话的 id；留空时服务端用 DSH_SESSION_ID 兜底' },
+    session: { type: 'string', description: '会话标识——面板按它只显示本对话的交付。dsh 调用时自动带 _meta 会话 id，一般省略；子代理代存或回填历史会话时才显式传原对话 id' },
     date: { type: 'string', description: '可选：交付发生日期 YYYY-MM-DD，兜底扫描回填历史会话时用；默认今天；不能是未来日期' },
     id: { type: 'string', description: '可选：要覆写的报告 id（改稿用）。传了就整份替换内容、保留原 id 与 created_at，不会新增一条' },
     source: { type: 'string', enum: ['live', 'backfill'], description: '写入来源：live=交付完成时当场写（默认）；backfill=事后补写，只写 title + summary' },
@@ -171,7 +171,7 @@ function quarantine(file) {
   return store.quarantine(file) || '';
 }
 
-function validateReport(args, errs, warns) {
+function validateReport(args, errs, warns, metaSession) {
   const title = typeof args.title === 'string' ? args.title.trim() : '';
   if (!title) errs.push('缺标题 title');
   /* summary 进 schema 的必填，但服务端缺了不拒收：存量调用方（旧脚本、回填 manifest）
@@ -213,8 +213,10 @@ function validateReport(args, errs, warns) {
   if (unknownLb.length) warns.push('未知承重标记 ' + unknownLb.join('、') + '：已保留，但面板只会按已知标签解释');
   const tags = Array.isArray(args.methodology_tags) ? args.methodology_tags.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()) : [];
   const sessionIn = typeof args.session === 'string' ? args.session.trim() : '';
-  const session = sessionIn || String(process.env.DSH_SESSION_ID || '').trim();
-  if (!session) warns.push('没有会话标识 session：这份复盘不会出现在任何对话的面板里（可在 shell 环境变量 DSH_SESSION_ID 存在时自动兜底）');
+  /* session 兜底链：调用方显式传的 > 宿主在 tools/call 请求 _meta.sessionId 里带的（dsh 的 MCP 客户端
+     注入，见 issue 05）> 进程环境变量（兜底从未生效过：scrubbedParentEnv 会剥掉 DSH_*） */
+  const session = sessionIn || metaSession || String(process.env.DSH_SESSION_ID || '').trim();
+  if (!session) warns.push('没有会话标识 session：这份复盘不会出现在任何对话的面板里（dsh 调用时自动带 _meta，一般无需手填）');
   const idIn = typeof args.id === 'string' ? args.id.trim() : '';
   if (idIn && !/^\d{4}-\d{2}-\d{2}_[0-9a-f]{6,}$/.test(idIn)) {
     errs.push('id 格式应为 <日期>_<hash>（从上次保存的返回体或 list_reports 里取）');
@@ -278,7 +280,7 @@ function attachRewriteAction(body, rec) {
   return body;
 }
 
-function handleSave(args) {
+function handleSave(args, metaSession) {
   const errs = [];
   const warns = [];
   /* 旧进程陷阱：代码升级了但 dsh web 没重启，新参数会被静默丢掉（v0.12 真吃过：
@@ -289,7 +291,7 @@ function handleSave(args) {
       warns.push('未知参数 ' + JSON.stringify(key) + '：当前服务端 v' + VERSION + ' 不认识，已忽略。若刚升级过，请重启 dsh web 换上新进程');
     }
   }
-  const r = validateReport(args, errs, warns);
+  const r = validateReport(args, errs, warns, metaSession);
   let date = resolveSaveDate(args.date, errs);
   /* id 自带日期：改稿不该因为没传 date 就落到今天（v0.14 实测：跨日覆写会多出一条重复件） */
   if (r.id) {
@@ -535,7 +537,9 @@ rl.on('line', (raw) => {
     const toolName = params && params.name;
     try {
       const args = (params && params.arguments) || {};
-      if (toolName === 'save_report') return reply({ result: handleSave(args) });
+      /* dsh 的 MCP 客户端在请求 _meta 里带调用方会话 id（MCP 规范的每请求扩展位） */
+      const metaSession = params && params._meta && typeof params._meta.sessionId === 'string' ? params._meta.sessionId.trim() : '';
+      if (toolName === 'save_report') return reply({ result: handleSave(args, metaSession) });
       if (toolName === 'list_reports') return reply({ result: handleList(args) });
       if (toolName === 'reject_report') return reply({ result: handleReject(args) });
       return reply({ result: toolError('UNKNOWN_TOOL', '未知工具：' + toolName) });

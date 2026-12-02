@@ -2,6 +2,15 @@
 
 本文件按交付记录变更；更早的逐缝变更日志见 README「变更日志」章节。
 
+## v0.15.2（2026-12）
+
+主题：会话归属修通——保存复盘不再需要模型手填 session。
+
+- 根因（issue 05）：宿主 spawn MCP 子进程时 scrubbedParentEnv 剥掉所有 DSH_* 变量，环境变量兜底从设计上就不可能生效；且 fupan 进程全局单例，会话标识必须随每次调用走。
+- 修法：宿主 MCP 客户端（dsh-mcp-client）在每次 tools/call 的 params._meta 注入调用方会话 id（与终端 DSH_SESSION_ID 同源）；fupan 侧兜底链改为 显式传 > _meta.sessionId > 环境变量。
+- 保存说明同步简化：dsh 调用时自动带会话，模型一般省略 session；回填/子代理代存才显式传。
+- ⚠️ 宿主侧是装好的 harness 包的本地补丁（.scratch/patch-mcp-client.js 留档）：升级 dsh 后需重跑补丁脚本。
+
 ## v0.15.1（2026-12）
 
 主题：时区口径收拢——「哪一天、几点」全系统只有一种答案：Asia/Shanghai（新增 server/dates.js 作为唯一来源）。
