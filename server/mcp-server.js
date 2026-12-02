@@ -115,7 +115,7 @@ const LIST_SCHEMA = {
     from: { type: 'string', description: '起始日期 YYYY-MM-DD（含）' },
     to: { type: 'string', description: '结束日期 YYYY-MM-DD（含）' },
     session: { type: 'string', description: '会话标识（精确匹配）' },
-    limit: { type: 'number', description: '返回上限，默认 200' }
+    limit: { type: 'number', description: '返回上限，默认 500（时间新→旧截断；超出提示收窄 from/to）' }
   }
 };
 
@@ -414,7 +414,7 @@ function saveLocked(r, date, warns, given) {
 
 /* 读法只有一种：交给 server/storage.js（面板宿主、扫描器、日报都用同一份实现） */
 function loadReports(filters, warns) {
-  const limit = (typeof filters.limit === 'number' && filters.limit > 0) ? filters.limit : 200;
+  const limit = (typeof filters.limit === 'number' && filters.limit > 0) ? filters.limit : 500;
   /* 多取一条判断截断：读接口也必须能说「我只给了其中一部分」 */
   const res = store.query({ from: filters.from, to: filters.to, session: filters.session, limit: limit + 1 });
   for (const f of (res.corruptFiles || [])) {
