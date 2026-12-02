@@ -75,6 +75,26 @@ const dStale = doctor({ dataDir: DIR2 });
 const staleCheck = dStale.checks.find((c) => c.id === 'data.contract');
 ok(staleCheck && staleCheck.level === 'warn' && /1 份分数是旧规则算的/.test(staleCheck.detail), '旧规则的分数被点名重算（新戳的记录不算 stale）');
 
+// v0.15 存量清洗：自述回填没标 source 的记录归位 + 补 occurred_at，幂等且可追溯
+const { cleanBackfillMeta } = require('../tools/clean-backfill-meta.js');
+const DIR3 = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-j-clean-'));
+const store3 = storage.open(DIR3);
+store3.writeDelivery({ id: '2026-03-05_1111111111111111', date: '2026-03-05', hash: '1111111111111111', title: '扫描稿没标 source', summary: '有结论', stages: { what: '做了什么' }, provenance: '兜底扫描回填：会话日志分析，非当场生成', source: 'live', created_at: '2026-11-26T14:00:00.000Z' });
+const cleaned = cleanBackfillMeta({ dataDir: DIR3 });
+ok(cleaned.flippedSource === 1 && cleaned.filledOccurredAt === 1, '清洗报告：归位 1 份 source + 补 1 份 occurred_at');
+const cleanedRec = store3.readDelivery('2026-03-05_1111111111111111').rec;
+ok(cleanedRec.source === 'backfill' && cleanedRec.occurred_at === '2026-03-05T00:00:00', '清洗后 source=backfill、occurred_at=交付日零点');
+ok(cleanedRec.quality.rules === rules.RULES_VERSION, '清洗重算的分数带新规则戳');
+ok(Array.isArray(cleanedRec.timeline) && /存量清洗/.test(cleanedRec.timeline[cleanedRec.timeline.length - 1].note), '清洗动作记进 timeline（可追溯）');
+const again = cleanBackfillMeta({ dataDir: DIR3 });
+ok(again.flippedSource === 0 && again.filledOccurredAt === 0 && again.rescored === 0, '清洗幂等：第二遍什么也不动');
+const DIR4 = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-j-dry-'));
+const store4 = storage.open(DIR4);
+store4.writeDelivery({ id: '2026-03-06_2222222222222222', date: '2026-03-06', hash: '2222222222222222', title: '干跑样例', summary: '有结论', stages: { what: '做了什么' }, provenance: '兜底扫描回填：非当场生成', source: 'live', created_at: '2026-11-26T14:00:00.000Z' });
+const dry = cleanBackfillMeta({ dataDir: DIR4, dryRun: true });
+ok(dry.flippedSource === 1 && dry.dryRun === true, '干跑照常报告要动什么');
+ok(store4.readDelivery('2026-03-06_2222222222222222').rec.source === 'live', '干跑不动数据');
+
 /* ---- 三、跨平台安装器（只断言生成物，不碰系统） ---- */
 const opts = sched.parseArgs(['--at', '21:00', '--data-dir', DIR, '--days', '2']);
 ok(opts.hour === 21 && opts.minute === 0, '--at 21:00 解析成 21:00');
