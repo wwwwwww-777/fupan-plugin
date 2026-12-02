@@ -116,6 +116,30 @@ const dry = cleanBackfillMeta({ dataDir: DIR4, dryRun: true });
 ok(dry.flippedSource === 1 && dry.dryRun === true, '干跑照常报告要动什么');
 ok(store4.readDelivery('2026-03-06_2222222222222222').rec.source === 'live', '干跑不动数据');
 
+// v0.16 存量补全：回填稿缺 summary 从 what 首句派生，只动回填稿，幂等可追溯
+const { deriveSummaries, deriveFromWhat } = require('../tools/derive-summaries.js');
+ok(deriveFromWhat('第一句结论。第二句细节') === '第一句结论', '派生取 what 首句');
+ok(deriveFromWhat('short') === 'short', '预算内原样返回');
+ok(deriveFromWhat('一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九').length <= 60, '无边界时硬截加省略号也不超 60 字预算（……占 2 字符）');
+ok(deriveFromWhat(deriveFromWhat('一二三四五六七八九十一二三四五六七八九十一二三四五六七八九，这里是第二段边界后面还有很多字很多字很多字很多字')).length <= 60, '边界截断不超预算');
+ok(deriveFromWhat('') === '', 'what 为空返回空（宁缺勿造）');
+const DIR5 = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-j-derive-'));
+const store5 = storage.open(DIR5);
+store5.writeDelivery({ id: '2026-03-07_3333333333333333', date: '2026-03-07', hash: '3333333333333333', title: '扫描稿没 summary', stages: { what: '交付了一个东西。细节很多' }, source: 'backfill', created_at: '2026-11-26T14:00:00.000Z' });
+store5.writeDelivery({ id: '2026-03-08_4444444444444444', date: '2026-03-08', hash: '4444444444444444', title: '当场稿没 summary', stages: { what: '当场写的。不该被工具代笔' }, source: 'live', created_at: '2026-11-26T14:00:00.000Z' });
+store5.writeDelivery({ id: '2026-03-09_5555555555555555', date: '2026-03-09', hash: '5555555555555555', title: '回填稿连 what 都没有', stages: {}, source: 'backfill', created_at: '2026-11-26T14:00:00.000Z' });
+const drvDry = deriveSummaries({ dataDir: DIR5, dryRun: true });
+ok(drvDry.derived === 1 && drvDry.skippedNoWhat === 1, '干跑：只动回填缺 summary 的（当场稿不动、无 what 跳过）');
+ok(store5.readDelivery('2026-03-07_3333333333333333').rec.summary === undefined, '干跑不动数据');
+const drv = deriveSummaries({ dataDir: DIR5 });
+ok(drv.derived === 1, '正式跑派生 1 份');
+const drvRec = store5.readDelivery('2026-03-07_3333333333333333').rec;
+ok(drvRec.summary === '交付了一个东西' && drvRec.quality.rules === rules.RULES_VERSION, 'summary 取 what 首句且分数带新规则戳');
+ok(Array.isArray(drvRec.timeline) && /存量补全/.test(drvRec.timeline[drvRec.timeline.length - 1].note), '派生动作记进 timeline');
+ok(store5.readDelivery('2026-03-08_4444444444444444').rec.summary === undefined, '当场稿缺 summary 不代笔（写作纪律归保存路径管）');
+const drvAgain = deriveSummaries({ dataDir: DIR5 });
+ok(drvAgain.derived === 0, '派生幂等：第二遍什么也不动');
+
 /* ---- 三、跨平台安装器（只断言生成物，不碰系统） ---- */
 const opts = sched.parseArgs(['--at', '21:00', '--data-dir', DIR, '--days', '2']);
 ok(opts.hour === 21 && opts.minute === 0, '--at 21:00 解析成 21:00');
