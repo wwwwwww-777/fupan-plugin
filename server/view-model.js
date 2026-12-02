@@ -94,11 +94,13 @@ function buildViewModel(reports) {
   const byDay = new Map();
   const tags = new Set();
   for (const r of reports) {
-    /* 分组日与日报聚合口径对齐：occurred_at 优先，其次 created_at 的日期，最后才用文件日期。
-       否则「date 与 occurred_at 不同天」的稿子会在面板与日报里落到两天。 */
-    const stamp = String(r.occurred_at || r.created_at || '');
-    const stampDay = /^\d{4}-\d{2}-\d{2}/.test(stamp) ? stamp.slice(0, 10) : '';
-    const day = stampDay || r.date || String(r.id || '').split('_')[0] || '';
+    /* 分组日与日报聚合口径对齐：occurred_at 优先；其次「这份交付属于哪天」（date / id 前缀）；
+       created_at 只做最后兜底——它是写入时刻，回填稿的写入时刻是导入那天，拿它分组
+       会把 9 月的交付全挤到 11 月的扫描日上（62 份扫描稿实测，面板全是 11-26）。
+       以前 created_at 排第二，而它永远存在，date 和 id 前缀从来没被看到过。 */
+    const dayOf = (s) => (/^\d{4}-\d{2}-\d{2}/.test(String(s || '')) ? String(s).slice(0, 10) : '');
+    const idDay = String(r.id || '').split('_')[0] || '';
+    const day = dayOf(r.occurred_at) || dayOf(r.date) || (/^\d{4}-\d{2}-\d{2}$/.test(idDay) ? idDay : dayOf(r.created_at));
     if (!byDay.has(day)) byDay.set(day, []);
     byDay.get(day).push(r);
     for (const t of (r.methodology_tags || [])) tags.add(t);

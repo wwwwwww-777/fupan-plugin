@@ -299,6 +299,21 @@ async function main() {
   const rNoDd = await runDigest(['--date', DATE, '--data-dir', dirNoDd, '--no-dedupe'], { FUPAN_FEISHU_BASE: 'http://127.0.0.1:' + stubNoDd.port, FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b' });
   ok(rNoDd.code === 0 && lastJson(rNoDd.out).posted === true && !stubNoDd.hits.some((x) => x.method === 'GET' && x.url.indexOf('/messages') >= 0), '--no-dedupe 不查群历史，直接发');
   stubNoDd.server.close();
+  // 9. 跨日交付（v0.15）：id 昨天 + occurred_at 今天 → 进今天的日报，不重复进昨天
+  const crossDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-b-cross-'));
+  fs.mkdirSync(path.join(crossDir, 'reports'), { recursive: true });
+  fs.writeFileSync(path.join(crossDir, 'reports', '2026-01-19.json'), JSON.stringify({
+    date: '2026-01-19',
+    reports: [
+      { id: '2026-01-19_ca9cdc11', title: '午夜缝里的交付', created_at: '2026-01-19T20:30:00+08:00', occurred_at: '2026-01-20T04:43:00+08:00', summary: '缝里的一句话', stages: { what: '21 点推送后午夜前保存，id 落在昨天' } }
+    ]
+  }, null, 2));
+  const rCross = await runDigest(['--date', '2026-01-20', '--data-dir', crossDir, '--dry-run']);
+  ok(rCross.code === 0 && lastJson(rCross.out).count === 1, 'occurred_at 今天的跨日件进今天的日报（以前两天都看不见）');
+  ok(rCross.out.indexOf('午夜缝里的交付') >= 0, '跨日件渲染在今天的内容里');
+  const rCrossOld = await runDigest(['--date', '2026-01-19', '--data-dir', crossDir, '--dry-run']);
+  ok(lastJson(rCrossOld.out).reason === 'no-deliveries' || lastJson(rCrossOld.out).count === 0, 'occurred_at 指到别天的件不再出现在 id 日（不重复推送）');
+
   console.log('SEAM B: ' + passed + ' PASS');
   process.exit(0);
 }

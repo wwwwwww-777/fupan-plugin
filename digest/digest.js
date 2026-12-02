@@ -527,12 +527,31 @@ function fmtDate(d) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
+/* 一天的交付集合，与面板同一口径：occurred_at 的日期优先，否则 id 的日期。
+   readDay 只按 id 日期取件——「21:00 推送后、午夜前保存」的交付 id 在昨天、
+   occurred_at 在今天，以前会落进两边的缝里：面板把它归今天，日报（只看 id 日期）
+   两天都看不见。反过来，occurred_at 指到别天的件也要从 id 日期里剔除，
+   否则同一份会在两天的日报里各出现一次。 */
+function collectDay(store, date) {
+  const day = store.readDay(date);
+  const dayOf = (s) => (/^\d{4}-\d{2}-\d{2}/.test(String(s || '')) ? String(s).slice(0, 10) : '');
+  const byId = (Array.isArray(day.reports) ? day.reports : [])
+    .filter((r) => dayOf(r.occurred_at) === '' || dayOf(r.occurred_at) === date);
+  let cross = [];
+  try {
+    const all = store.query({ limit: 1000000 }).reports || [];
+    cross = all.filter((r) => dayOf(r.occurred_at) === date && dayOf(r.id) !== date);
+  } catch { /* 全量查不动就只按 id 日期收（与旧行为一致），单日读失败仍由 runOne 上报 */ }
+  return { day: day, reports: byId.concat(cross) };
+}
+
 /* 一天一条日报：读数据 → 渲染 → 去重 → 分片 → 发送 → 记账。只返回结果，打印交给调用方。 */
 async function runOne(cfg, date, opts) {
   opts = opts || {};
   const store = require('../server/storage').open(cfg.dataDir);
-  const day = store.readDay(date);
-  const reports = Array.isArray(day.reports) ? day.reports : [];
+  const collected = collectDay(store, date);
+  const day = collected.day;
+  const reports = collected.reports;
   /* 读不出来 ≠ 当天没交付：以前两者都走"静默不推"，计划任务天天显示全绿，日报悄悄丢了 */
   if (day.status === 'error' || (reports.length === 0 && day.corrupt)) {
     const detail = day.error || ('读不出来的文件：' + (day.corruptFiles || []).join('、'));

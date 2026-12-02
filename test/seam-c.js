@@ -38,6 +38,16 @@ ok(summaryOf({ title: 'T', stages: { verify: '只有验证段' } }) === '只有�
 ok(summaryOf({ title: 'T' }) === 'T', 'summaryOf 无内容时回落到标题（绝不留白）');
 ok(Array.isArray(TAG_VOCAB) && TAG_VOCAB.length === 11, '受控方法词表 11 项');
 ok(TAG_IDS.length === TAG_VOCAB.length && TAG_IDS.indexOf('测试先行') >= 0, 'TAG_IDS 与词表一一对应');
+// -- v0.15 分组日顺序：occurred_at → date/id → created_at（回填稿按交付日分组，不按导入日）--
+const vmDay = buildViewModel([
+  { id: '2026-09-03_scan1', title: '九月扫描稿', created_at: '2026-11-26T14:00:00.000Z', date: '2026-09-03', stages: { what: 'w' } },
+  { id: '2026-11-30_live1', title: '十一月当场稿', created_at: '2026-11-30T09:00:00.000Z', date: '2026-11-30', stages: { what: 'w' } }
+]);
+ok(vmDay.days.length === 2, '扫描稿与当场稿按各自日期分两天');
+ok(vmDay.days.some((d) => d.date === '2026-09-03' && d.items[0].title === '九月扫描稿'), '没有 occurred_at 的回填稿归到 date（9 月），不再挤到导入日（11-26）');
+const vmLegacy = buildViewModel([{ id: '2026-01-11_nodate', title: '老日文件拆出来的', created_at: '2026-11-26T14:00:00.000Z', stages: { what: 'w' } }]);
+ok(vmLegacy.days[0].date === '2026-01-11', '没有 date 字段的老记录用 id 前缀的日期分组');
+
 const vm6 = buildViewModel([{ id: 'x', title: '无 summary 的存量', created_at: '2026-11-24T09:00:00.000Z', stages: { what: '存量首句。其余' } }]);
 ok(vm6.days[0].items[0].summary === '存量首句', '视图模型 item 带 summary（服务端算好，面板直接用）');
 ok(Array.isArray(view.tags) && view.tags.length === 3, '视图模型标签聚合去重（x/y/z 三个）');
