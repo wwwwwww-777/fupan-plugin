@@ -17,6 +17,13 @@
  * 只判「有没有、格式对不对、可不可复核」，不判观点对不对。
  */
 
+/* 规则代数：判分口径每次实质变化就 +1，写进每份记录的 quality.rules。
+ * doctor / score-reports 据此发现「存量分数是旧规则算的」——137 份存量全部
+ * 停在 v0.11 的旧维度名上（budgets/antiBoilerplate），没有戳子这种漂移根本看不见。
+ * 1 = v0.11 六维；2 = v0.12 pivot/insight；3 = v0.14 八维规则表收拢；
+ * 4 = 本次：回填豁免收口 + 版本戳（分数口径本身与 3 相同）。 */
+const RULES_VERSION = 4;
+
 const BUDGETS = { summary: 60, what: 120, how: 180, why: 260, verify: 120, pivotLine: 110 };
 const DIM_MAX = { pivot: 25, insight: 20, evidence: 15, structure: 10, summary: 10, why: 10, budget: 5, boilerplate: 5 };
 const TITLE_MAX = 28;
@@ -330,11 +337,12 @@ function lint(record, warns) {
 
 function qualityScore(record) {
   const res = evaluate(record);
-  return { score: res.score, dims: res.dims, issues: res.issues, core: res.core };
+  /* rules 戳子随分数一起落盘：读侧（doctor/面板/日报）才能分辨「低分」和「旧规则的分数」 */
+  return { score: res.score, dims: res.dims, issues: res.issues, core: res.core, rules: RULES_VERSION };
 }
 
 module.exports = {
-  BUDGETS, DIM_MAX, RULES, TITLE_MAX, MAX_TAGS, MAX_WHY_CHOICES, MAX_PIVOTS, INSIGHT_MAX, EVIDENCE_MAX,
+  BUDGETS, DIM_MAX, RULES, RULES_VERSION, TITLE_MAX, MAX_TAGS, MAX_WHY_CHOICES, MAX_PIVOTS, INSIGHT_MAX, EVIDENCE_MAX,
   CLAIM_RE, BOILERPLATE, METRIC_RE, PIVOT_BEFORE_RE, PIVOT_AFTER_RE, COMPARE_RE, STAGE_KEYS,
   normalize, evaluate, lint, qualityScore
 };
