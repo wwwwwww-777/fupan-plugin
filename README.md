@@ -52,8 +52,11 @@ AI 使用者的普遍痛点：**结果留下了，过程蒸发了**。哪里报�
 ## 安装（评委一键）
 
 ```
-dsh plugin --profile <你的profile> add <本仓库路径>
+git clone https://github.com/wwwwwww-777/fupan-plugin
+dsh plugin --profile <你的profile> add <克隆到本地的路径>
 ```
+
+也可以直接下载仓库 zip 解压后 add 解压目录——路径解析不依赖克隆位置（见下）。
 
 - MCP server 路径解析顺序（v0.16 起）：`!!js ctx.get('profileContext').dir`（dsh-base 官方
   patch 同款手法，生产已验证）→ 环境变量 `DSH_PROFILE_DIR` → 开发机路径兜底。前两条都失效的
