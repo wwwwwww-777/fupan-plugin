@@ -71,11 +71,14 @@ dsh plugin --profile <你的profile> add <本仓库路径>
 
 ### 凭据安全（建议动作）
 
-`github.env` 里的 `GH_TOKEN` 如果是你的**全账号令牌**（能建仓库、能发讨论），建议换成
-GitHub **细粒度令牌**（fine-grained）：Settings → Developer settings → Fine-grained tokens →
+`github.env` 里的 `GH_TOKEN` 如果是**经典令牌**（`ghp_` 开头），它带的 `repo` scope 覆盖
+**你名下全部私有仓库**的读写——不只是 fupan-data 一个。建议换成 GitHub **细粒度令牌**
+（fine-grained，`github_pat_` 开头）：Settings → Developer settings → Fine-grained tokens →
 Generate new token，Repository access 只勾 fupan 数据仓库，Permissions 只给 Contents 读写。
 数据目录里的 token 只用于 `git push`，不需要更多权限——权限最小化的损失是零，收益是
 token 泄漏时爆炸半径只有一个私有仓库。
+自查：`curl -sI -H "Authorization: token <你的token>" https://api.github.com/ | grep -i scopes`
+（细粒度令牌没有 X-OAuth-Scopes 头，且前缀是 `github_pat_`）。
 
 ## 使用
 
