@@ -539,10 +539,31 @@ function collectDay(store, date) {
     .filter((r) => dayOf(r.occurred_at) === '' || dayOf(r.occurred_at) === date);
   let cross = [];
   try {
-    const all = store.query({ limit: 1000000 }).reports || [];
+    /* 跨日臂只查目标月 ±1：现实里 occurred_at 与 id 日期只差午夜前后一两天；
+       更远距离的极端改写（手工把 occurred_at 挪到别的月份）不进日报，换来的是
+       日报/补发不用 stat 全部历史文件（v0.15 之前是 query 全量扫描）。 */
+    const all = store.query({ limit: 1000000, months: monthsAround(date) }).reports || [];
     cross = all.filter((r) => dayOf(r.occurred_at) === date && dayOf(r.id) !== date);
-  } catch { /* 全量查不动就只按 id 日期收（与旧行为一致），单日读失败仍由 runOne 上报 */ }
+  } catch { /* 月份窗口查不动就只按 id 日期收（与旧行为一致），单日读失败仍由 runOne 上报 */ }
   return { day: day, reports: byId.concat(cross) };
+}
+
+/* '2026-12' ± n 个月 → ['2026-11','2026-12','2026-01'] 形式（跨年正确） */
+function monthsAround(date, n) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(date).slice(0, 7));
+  if (!m) return null;
+  const span = typeof n === 'number' ? n : 1;
+  const out = [];
+  let y = Number(m[1]);
+  let mo = Number(m[2]);
+  for (let i = -span; i <= span; i++) {
+    let yy = y;
+    let mm = mo + i;
+    yy += Math.floor((mm - 1) / 12);
+    mm = ((mm - 1) % 12 + 12) % 12 + 1;
+    out.push(yy + '-' + String(mm).padStart(2, '0'));
+  }
+  return out;
 }
 
 /* 一天一条日报：读数据 → 渲染 → 去重 → 分片 → 发送 → 记账。只返回结果，打印交给调用方。 */

@@ -85,6 +85,14 @@ async function main() {
   ok(q.total === 3 && q.skipped === 1, '全量查询：3 条交付 + 1 个读不出来的文件');
   ok(store.listDates().join(',') === '2026-02-05,2026-02-04,2026-02-03', '日期倒序列出（新旧布局合并）');
 
+  // ---- 3b. months 过滤（v0.16）：日报跨日臂按月开窗，不 stat 全部历史 ----
+  const qFeb = store.query({ limit: 100, months: ['2026-02'] });
+  ok(qFeb.total === 3, 'months 命中当月全部交付');
+  const qJan = store.query({ limit: 100, months: ['2026-01'] });
+  ok(qJan.total === 0, 'months 之外的月份一条不读');
+  const qMix = store.query({ limit: 100, months: ['2026-01', '2026-02'] });
+  ok(qMix.total === 3, 'months 多个月并集');
+
   // ---- 4. 疑似同题重复清单（只列不改）----
   const dupDir = makeDir();
   fs.writeFileSync(path.join(dupDir, 'reports', '2026-02-06.json'), JSON.stringify({

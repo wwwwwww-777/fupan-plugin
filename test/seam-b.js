@@ -330,6 +330,26 @@ async function main() {
   const rTzPrev = await runDigest(['--date', '2026-01-20', '--data-dir', tzDir, '--dry-run']);
   ok(lastJson(rTzPrev.out).reason === 'no-deliveries' || lastJson(rTzPrev.out).count === 0, '不进 UTC 日期那天（1-20）的日报');
 
+  // 9c. 跨月窗口（v0.16）：跨日臂只查目标月 ±1——相邻月的跨日件照收，
+  //     相差超过一个月的极端改写不进日报（换来补发不 stat 全部历史文件）。
+  //     布局按真实存储：一份交付一个文件，落在 id 日期的月份目录里
+  const moDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-b-month-'));
+  fs.mkdirSync(path.join(moDir, 'reports', '2026-02'), { recursive: true });
+  fs.writeFileSync(path.join(moDir, 'reports', '2026-02-28.json'), JSON.stringify({
+    date: '2026-02-28',
+    reports: [
+      { id: '2026-02-28_monthend22', title: '月末跨月缝里的交付', created_at: '2026-02-28T22:30:00+08:00', occurred_at: '2026-03-01T00:10:00+08:00', summary: '跨月的一句话', stages: { what: '二月底午夜前保存，occurred_at 已是三月初' } }
+    ]
+  }, null, 2));
+  fs.mkdirSync(path.join(moDir, 'reports', '2026-01'), { recursive: true });
+  fs.writeFileSync(path.join(moDir, 'reports', '2026-01', '2026-01-05_farfaraway.json'), JSON.stringify({
+    id: '2026-01-05_farfaraway', title: '被手工改写到远处的交付', created_at: '2026-01-05T10:00:00+08:00', occurred_at: '2026-03-05T10:00:00+08:00', summary: '极端改写', stages: { what: 'id 在一月，occurred_at 被改到三月' }, schema: 2
+  }, null, 2));
+  const rMo = await runDigest(['--date', '2026-03-01', '--data-dir', moDir, '--dry-run']);
+  ok(rMo.code === 0 && lastJson(rMo.out).count === 1 && rMo.out.indexOf('月末跨月缝里的交付') >= 0, '相邻月的跨日件（2 月底 id、3 月初 occurred_at）照常进 3-1 日报');
+  const rFar = await runDigest(['--date', '2026-03-05', '--data-dir', moDir, '--dry-run']);
+  ok(lastJson(rFar.out).reason === 'no-deliveries' || lastJson(rFar.out).count === 0, '相差超过一个月的极端改写不进日报（月份窗口边界，注释有声明）');
+
   console.log('SEAM B: ' + passed + ' PASS');
   process.exit(0);
 }

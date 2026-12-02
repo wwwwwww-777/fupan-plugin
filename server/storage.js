@@ -257,13 +257,16 @@ function open(dataDir) {
     return shanghaiMidnight(date);
   }
 
-  /* 全量查询：面板与扫描器都走这里，读法只有一种 */
+  /* 全量查询：面板与扫描器都走这里，读法只有一种。
+     months：['2026-11', ...] 把日期（legacy 日文件与月份目录同口径）限定在指定月份——
+     日报跨日臂只需要目标月 ±1，不用为一天的补发 stat 全部历史文件 */
   function query(opts) {
     opts = opts || {};
     const from = opts.from || '';
     const to = opts.to || '';
     const session = opts.session || '';
     const sinceMs = typeof opts.sinceMs === 'number' ? opts.sinceMs : null;
+    const months = Array.isArray(opts.months) && opts.months.length ? opts.months : null;
     const limit = typeof opts.limit === 'number' && opts.limit > 0 ? opts.limit : Infinity;
     const out = [];
     let skipped = 0;
@@ -276,6 +279,7 @@ function open(dataDir) {
       if (from && date < from) continue;
       if (to && date > to) continue;
       if (sinceDate && date < sinceDate) continue;
+      if (months && !months.includes(date.slice(0, 7))) continue;
       const day = readDay(date);
       if (day.status === 'error') { skipped++; continue; }
       if (day.corrupt) { skipped += day.corrupt; for (const f of (day.corruptFiles || [])) corruptFiles.push(f); }
