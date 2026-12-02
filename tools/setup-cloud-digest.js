@@ -326,4 +326,10 @@ async function main() {
   printChecklist(dataDir, repo, args.setVars ? '3' : null);
 }
 
-main().catch((e) => { console.error('setup-cloud-digest 失败：' + (e && e.message ? e.message : e)); process.exitCode = 1; });
+/* CLI 入口带 require.main 守卫：doctor 的 sync.vendor 检查会 require 本文件取 VENDOR
+   清单（清单只此一份，两处引用不会漂移），require 时不许有副作用 */
+if (require.main === module) {
+  main().catch((e) => { console.error('setup-cloud-digest 失败：' + (e && e.message ? e.message : e)); process.exitCode = 1; });
+}
+
+module.exports = { VENDOR: VENDOR };

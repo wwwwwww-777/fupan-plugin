@@ -75,6 +75,27 @@ const dStale = doctor({ dataDir: DIR2 });
 const staleCheck = dStale.checks.find((c) => c.id === 'data.contract');
 ok(staleCheck && staleCheck.level === 'warn' && /1 份分数是旧规则算的/.test(staleCheck.detail), '旧规则的分数被点名重算（新戳的记录不算 stale）');
 
+// v0.16：云端 vendored 代码与本地一致性（sync.vendor）。require setup-cloud-digest 取
+// VENDOR 清单不得有副作用（doctor 也会 require 它）——main() 带 require.main 守卫
+const VENDOR = require('../tools/setup-cloud-digest.js').VENDOR;
+ok(VENDOR.length >= 5, 'VENDOR 清单至少 5 个文件（digest/storage/view-model/version/dates）');
+const DIRV = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-j-vendor-'));
+for (const pair of VENDOR) {
+  fs.mkdirSync(path.dirname(path.join(DIRV, pair[1])), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '..', pair[0]), path.join(DIRV, pair[1]));
+}
+const dV1 = doctor({ dataDir: DIRV });
+const vOk = dV1.checks.find((c) => c.id === 'sync.vendor');
+ok(vOk && vOk.level === 'ok' && new RegExp(VENDOR.length + ' 个文件').test(vOk.detail), 'vendored 一致时 sync.vendor 报 ok（require setup-cloud-digest 无副作用）');
+fs.appendFileSync(path.join(DIRV, VENDOR[0][1]), String.fromCharCode(10) + '// drift', 'utf8');
+const dV2 = doctor({ dataDir: DIRV });
+const vDrift = dV2.checks.find((c) => c.id === 'sync.vendor');
+ok(vDrift && vDrift.level === 'warn' && /落后本地/.test(vDrift.detail), 'vendored 漂移时 sync.vendor 点名重拷');
+fs.unlinkSync(path.join(DIRV, VENDOR[1][1]));
+const dV3 = doctor({ dataDir: DIRV });
+const vMiss = dV3.checks.find((c) => c.id === 'sync.vendor');
+ok(vMiss && vMiss.level === 'warn' && /缺 1 个/.test(vMiss.detail), 'vendored 缺文件时 sync.vendor 报缺失');
+
 // v0.15 存量清洗：自述回填没标 source 的记录归位 + 补 occurred_at，幂等且可追溯
 const { cleanBackfillMeta } = require('../tools/clean-backfill-meta.js');
 const DIR3 = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-j-clean-'));

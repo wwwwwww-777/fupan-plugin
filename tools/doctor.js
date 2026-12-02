@@ -151,6 +151,21 @@ function doctor(opts) {
     ? fs.readFileSync(path.join(opts.dataDir, '.github', 'workflows', 'digest.yml'), 'utf8') : '';
   const slots = (workflow.match(/cron:/g) || []).length;
   add(cloud ? 'info' : 'ok', 'sync.schedule', cloud ? '云端 schedule 槽位 ' + slots + ' 个' : '未配置');
+  /* 云端 vendored 代码与本地一致性（v0.16）：workflow 存在 ≠ 云端代码是新的——
+     v0.15.0 实际发生过改了 collectDay 忘了 re-vendor，云端在跑旧逻辑，review 才抓到。
+     清单从 setup-cloud-digest.js 导入，单一来源。 */
+  const VENDOR = require('./setup-cloud-digest.js').VENDOR;
+  const vendorMissing = [];
+  const vendorDrifted = [];
+  for (const pair of VENDOR) {
+    const dst = path.join(opts.dataDir, pair[1]);
+    if (!fs.existsSync(dst)) { vendorMissing.push(pair[1]); continue; }
+    if (fs.readFileSync(dst, 'utf8') !== fs.readFileSync(path.join(__dirname, '..', pair[0]), 'utf8')) vendorDrifted.push(pair[1]);
+  }
+  add(vendorMissing.length || vendorDrifted.length ? 'warn' : 'ok', 'sync.vendor',
+    vendorMissing.length ? ('云端缺 ' + vendorMissing.length + ' 个 vendored 文件（' + vendorMissing.join('、') + '）：跑 node tools/setup-cloud-digest.js 重拷')
+    : vendorDrifted.length ? (vendorDrifted.length + ' 个 vendored 文件落后本地（' + vendorDrifted.join('、') + '）：云端在跑旧代码，跑 node tools/setup-cloud-digest.js 重拷并推送')
+    : ('云端 vendored 代码与本地一致（' + VENDOR.length + ' 个文件）'));
 
   /* 8. 最近发送账本 */
   const pushedDir = path.join(opts.dataDir, 'pushed');
