@@ -20,6 +20,8 @@ const crypto = require('crypto');
    version.js 缺失（云端 vendored 拷贝）时退回同一常量——不会静默降级，因为升级只加字段。 */
 let SCHEMA = 2;
 try { SCHEMA = require('./version.js').SCHEMA; } catch { /* vendored 环境 */ }
+/* 「哪一天」统一按北京日期（v0.15.1）：shanghaiDay/shanghaiMidnight 见 server/dates.js */
+const { shanghaiDay, shanghaiMidnight } = require('./dates.js');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH_RE = /^\d{4}-\d{2}$/;
@@ -242,18 +244,17 @@ function open(dataDir) {
   }
 
   /* 交付发生时间（毫秒）：occurred_at → 同日的 created_at（保住当天的时刻）→ 当天零点。
-     回填报告的 created_at 是导入时刻（日期和交付日不同），那种情况不能拿它当交付时间。 */
+     回填报告的 created_at 是导入时刻（日期和交付日不同），那种情况不能拿它当交付时间。
+     「同日」「零点」都按北京日期算（dates.js）：created_at 是 UTC ISO，云端 UTC runner
+     上用本地时区判同日会把北京 0~8 点的交付判成前一天，排序跟着错位。 */
   function effectiveMs(r, date) {
     const occ = Date.parse(r && r.occurred_at ? r.occurred_at : '');
     if (Number.isFinite(occ)) return occ;
     const created = Date.parse(r && r.created_at ? r.created_at : '');
     if (Number.isFinite(created)) {
-      const d = new Date(created);
-      const ymd = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-      if (ymd === date) return created;
+      if (shanghaiDay(r.created_at) === date) return created;
     }
-    const day = Date.parse(String(date || '') + 'T00:00:00');
-    return Number.isFinite(day) ? day : NaN;
+    return shanghaiMidnight(date);
   }
 
   /* 全量查询：面板与扫描器都走这里，读法只有一种 */
@@ -268,8 +269,9 @@ function open(dataDir) {
     let skipped = 0;
     const corruptFiles = [];
     const dates = listDates();
-    /* sinceMs 过滤时顺带把日期范围之外的月份跳过：否则「近 60 天」也要 stat 全部历史文件 */
-    const sinceDate = sinceMs !== null ? (() => { const d = new Date(sinceMs); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })() : '';
+    /* sinceMs 过滤时顺带把日期范围之外的月份跳过：否则「近 60 天」也要 stat 全部历史文件。
+       「since 是哪天」按北京日期算（云端 UTC runner 上本地日期会早 8 小时，月初的月份可能被误跳） */
+    const sinceDate = sinceMs !== null ? shanghaiDay(new Date(sinceMs).toISOString()) : '';
     for (const date of dates) {
       if (from && date < from) continue;
       if (to && date > to) continue;

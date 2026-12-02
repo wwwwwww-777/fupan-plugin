@@ -93,7 +93,8 @@ async function main() {
   // 6. 未推送的日子可见（v0.10）：有交付但没 pushed 账本 → 面板要能显示"我漏了"
   const pad2 = (n) => String(n).padStart(2, '0');
   const today = new Date();
-  const todayStr = today.getFullYear() + '-' + pad2(today.getMonth() + 1) + '-' + pad2(today.getDate());
+  /* 与被测代码同口径（北京日期）：UTC runner 上本地日期会差一天 */
+  const todayStr = require('../server/dates.js').shanghaiToday();
   fs.writeFileSync(path.join(DATA_DIR, 'reports', todayStr + '.json'), JSON.stringify({
     date: todayStr, reports: [{ id: todayStr + '_t', title: '今天的交付', created_at: today.toISOString(), stages: { what: 'w' } }]
   }, null, 2));

@@ -30,6 +30,8 @@ const VENDOR = [
   ['server/view-model.js', '.digest/server/view-model.js'],
   /* v0.14：storage 依赖 version.js（契约版本），漏拷会让云端日报直接 require 失败 */
   ['server/version.js', '.digest/server/version.js'],
+  /* v0.15.1：时区口径统一（storage/view-model/digest 都 require dates.js），漏拷云端直接挂 */
+  ['server/dates.js', '.digest/server/dates.js'],
 ];
 
 function parseArgs(argv) {

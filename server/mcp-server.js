@@ -119,9 +119,11 @@ const LIST_SCHEMA = {
   }
 };
 
+/* 「今天」= 北京日期（dates.js 统一口径；本地机器恰好也是上海时区，但显式声明
+   防的是「换台机器/换 runner 就漂」） */
+const { shanghaiToday } = require('./dates.js');
 function today() {
-  const d = new Date();
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  return shanghaiToday();
 }
 
 /* 回填支持：显式传历史日期（兜底扫描），默认今天；格式错或未来日期都拒绝写入 */

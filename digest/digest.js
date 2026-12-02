@@ -70,15 +70,16 @@ function loadEnvFile(file) {
   }
 }
 
+/* 「哪一天」「几点」只有一种口径：Asia/Shanghai（dates.js）。
+   云端 runner 是 UTC——today()/hhmm() 用本地时区会在云端整体偏 8 小时。 */
+const { shanghaiDay, shanghaiToday, shanghaiHhmm, shanghaiMidnight, shanghaiShift } = require('../server/dates.js');
+
 function today() {
-  const d = new Date();
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  return shanghaiToday();
 }
 
 function hhmm(iso) {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return '';
-  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  return shanghaiHhmm(iso);
 }
 
 function excerpt(text, maxLines) {
@@ -391,7 +392,8 @@ async function feishuAlreadySent(appId, appSecret, chatIdOpt, date, needle) {
     return { checked: false, sent: false, errCode: netErr(err) };
   }
   /* 秒级时间戳：传毫秒会被服务端按秒解释成远未来起点，start>end → HTTP 400 230001 */
-  const dayStart = Math.floor(new Date(date + 'T00:00:00').getTime() / 1000);
+  /* 去重窗口从北京零点起（shanghaiMidnight 显式 +08:00，云端 UTC runner 也对） */
+  const dayStart = Math.floor(shanghaiMidnight(date) / 1000);
   const base = appBase() + '/open-apis/im/v1/messages?container_id_type=chat&container_id=' + encodeURIComponent(chatId)
     + '&start_time=' + dayStart + '&end_time=' + Math.floor(Date.now() / 1000) + '&page_size=50&sort_type=ByCreateTimeDesc';
   let pageToken = '';
@@ -523,10 +525,6 @@ function writeMarker(dataDir, date, obj) {
   } catch (e) { console.error('写已推送标记失败（下次可能重复推送）：' + (e && e.message)); }
 }
 
-function fmtDate(d) {
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-}
-
 /* 一天的交付集合，与面板同一口径：occurred_at 的日期优先，否则 id 的日期。
    readDay 只按 id 日期取件——「21:00 推送后、午夜前保存」的交付 id 在昨天、
    occurred_at 在今天，以前会落进两边的缝里：面板把它归今天，日报（只看 id 日期）
@@ -534,7 +532,9 @@ function fmtDate(d) {
    否则同一份会在两天的日报里各出现一次。 */
 function collectDay(store, date) {
   const day = store.readDay(date);
-  const dayOf = (s) => (/^\d{4}-\d{2}-\d{2}/.test(String(s || '')) ? String(s).slice(0, 10) : '');
+  /* dayOf 必须是北京日期（shanghaiDay）：occurred_at 是 UTC ISO，切前缀拿到的是
+     UTC 日期——北京 0~8 点保存的交付会被误判成前一天，从当天的日报里被剔除。 */
+  const dayOf = shanghaiDay;
   const byId = (Array.isArray(day.reports) ? day.reports : [])
     .filter((r) => dayOf(r.occurred_at) === '' || dayOf(r.occurred_at) === date);
   let cross = [];
@@ -621,8 +621,9 @@ async function runOne(cfg, date, opts) {
    日期从数据倒推，不看钟点——有交付且没有本地标记的就是待发。 */
 function catchUpDates(days) {
   const out = [];
-  const now = new Date();
-  for (let i = days; i >= 0; i--) out.push(fmtDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
+  /* 日算术按北京日期（shanghaiShift）：以前用本地 new Date(y, m, d-i)，
+     云端 UTC runner 上「今天」就是 UTC 的今天，补发窗口整体偏 8 小时 */
+  for (let i = days; i >= 0; i--) out.push(shanghaiShift(-i));
   return out;
 }
 

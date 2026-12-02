@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
+const datesMod = require('../server/dates.js');
 
 const DIGEST = path.join(__dirname, '..', 'digest', 'digest.js');
 const DATE = '2026-01-20';
@@ -114,7 +115,8 @@ async function main() {
     ok(md.split(t).length - 1 === 1, '「' + t + '」全文只出现一次（不再按标签重复）');
   }
   ok(md.includes('理解 1 件') && !md.includes('understanding'), '旧八阶段渲染成中文标签');
-  const local = (iso) => { const d = new Date(iso); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  /* 时刻断言与 digest 同口径（北京时刻）：UTC runner 上用本地 getHours 会永远对不上 */
+  const local = (iso) => datesMod.shanghaiHhmm(iso);
   ok(md.includes('**1. ' + local('2026-01-20T10:00:00.000Z') + ' 标题甲**') && md.includes('**3. ' + local('2026-01-20T08:00:00.000Z') + ' 标题丙**'), '按时间倒序编号 + 时刻');
   const indexPart = md.slice(md.indexOf('▍今日方法'));
   ok(/测试先行：1、2/.test(indexPart) && indexPart.includes('优雅降级：2'), '今日方法列出每个受控标签及其交付编号（单例也列，v0.7 起不再按 ≥2 过滤）');
@@ -245,11 +247,10 @@ async function main() {
 
 
   // 7. 补发（v0.10）：日期从数据倒推，不看钟点
-  const fmtDay = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-  const nowD = new Date();
-  const day0 = fmtDay(nowD);
-  const day1 = fmtDay(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 1));
-  const day2 = fmtDay(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 2));
+  /* 今天/昨天/前天与 digest 同口径（北京日期，shanghaiShift）：UTC runner 上不漂 */
+  const day0 = datesMod.shanghaiToday();
+  const day1 = datesMod.shanghaiShift(-1);
+  const day2 = datesMod.shanghaiShift(-2);
   const dirCu = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-b-cu-'));
   fs.mkdirSync(path.join(dirCu, 'reports'), { recursive: true });
   for (const d of [day0, day1, day2]) {
@@ -313,6 +314,21 @@ async function main() {
   ok(rCross.out.indexOf('午夜缝里的交付') >= 0, '跨日件渲染在今天的内容里');
   const rCrossOld = await runDigest(['--date', '2026-01-19', '--data-dir', crossDir, '--dry-run']);
   ok(lastJson(rCrossOld.out).reason === 'no-deliveries' || lastJson(rCrossOld.out).count === 0, 'occurred_at 指到别天的件不再出现在 id 日（不重复推送）');
+
+  // 9b. 时区口径（v0.15.1）：北京 0~8 点保存的交付，occurred_at 是 UTC ISO（日期还是昨天）→ 仍进北京当天的日报
+  //     ——回归背景：dayOf 曾经切 UTC 前缀，这类件会从当天的日报里被剔除、又落不进昨天（标记已完成）
+  const tzDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-b-tz-'));
+  fs.mkdirSync(path.join(tzDir, 'reports'), { recursive: true });
+  fs.writeFileSync(path.join(tzDir, 'reports', '2026-01-21.json'), JSON.stringify({
+    date: '2026-01-21',
+    reports: [
+      { id: '2026-01-21_earlybird11', title: '凌晨零点半的交付', created_at: '2026-01-20T16:30:00.000Z', occurred_at: '2026-01-20T16:30:00.000Z', summary: '凌晨写的结论', stages: { what: '21 点推送后凌晨保存，occurred_at 的 UTC 日期还是昨天' } }
+    ]
+  }, null, 2));
+  const rTz = await runDigest(['--date', '2026-01-21', '--data-dir', tzDir, '--dry-run']);
+  ok(rTz.code === 0 && lastJson(rTz.out).count === 1, '北京 0~8 点的交付进北京当天的日报（不因 UTC 日期被剔除）');
+  const rTzPrev = await runDigest(['--date', '2026-01-20', '--data-dir', tzDir, '--dry-run']);
+  ok(lastJson(rTzPrev.out).reason === 'no-deliveries' || lastJson(rTzPrev.out).count === 0, '不进 UTC 日期那天（1-20）的日报');
 
   console.log('SEAM B: ' + passed + ' PASS');
   process.exit(0);

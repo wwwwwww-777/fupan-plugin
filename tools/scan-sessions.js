@@ -14,6 +14,8 @@ const path = require('path');
 const os = require('os');
 const zlib = require('zlib');
 const cp = require('child_process');
+/* 日期口径（v0.15.1）：北京日期，与日报/面板一致 */
+const { shanghaiDay } = require('../server/dates.js');
 
 function parseArgs(argv) {
   const a = { json: null, out: null, slug: null, sessionsDir: null, dataDir: null };
@@ -201,7 +203,8 @@ function main() {
   const counts = {}; for (const r of rows) counts[r.verdict] = (counts[r.verdict] || 0) + 1;
   // Markdown 表
   const md = [];
-  md.push('# 会话日志兜底扫描（' + new Date().toISOString().slice(0, 10) + '）');
+  /* 表头日期用北京日期（以前 UTC，0~8 点跑扫描会标成昨天） */
+  md.push('# 会话日志兜底扫描（' + require('../server/dates.js').shanghaiDay(new Date().toISOString()) + '）');
   md.push('');
   md.push('扫描根目录：`' + sessionsDir + '` · 复盘数据：`' + dataDir + '`');
   md.push('');
@@ -211,7 +214,7 @@ function main() {
   md.push('|---|---|---|---|---|---|---|---|---|---|');
   for (const r of rows) {
     const s = r.stats;
-    const date = s.lastTime ? new Date(s.lastTime).toISOString().slice(0, 10) : '?';
+    const date = s.lastTime ? shanghaiDay(new Date(s.lastTime).toISOString()) : '?';
     md.push('| ' + VERDICT_LABEL[r.verdict] + ' | ' + date + ' | ' + clip(s.title || s.firstUser, 34) + ' | ' + s.userTurns + ' | ' + Math.round(s.assistantTextChars / 1000) + 'k | ' + s.toolCalls + ' | ' + s.fileWrites + ' | ' + s.gitCommits + ' | ' + r.reportIds.length + ' | ' + s.id.slice(8, 16) + ' |');
   }
   if (fupan.orphans.length) {

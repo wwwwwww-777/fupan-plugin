@@ -12,6 +12,8 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+/* 提交时间戳的时区口径（v0.15.1）：北京时刻，与 digest/面板一致 */
+const { shanghaiToday, shanghaiHhmm } = require('./dates.js');
 
 const GITIGNORE = [
   '# 由 fupan 数据同步维护：凭据与机器本地状态不进仓库',
@@ -89,7 +91,8 @@ function syncNow(dataDir, opts) {
   if (dirty) {
     const add = git(dataDir, ['add', '-A'], remaining(60000));
     if (!add.ok) { writeStatus(dataDir, { at: new Date().toISOString(), ok: false, error: add.error }); return { ok: false, error: add.error }; }
-    const msg = opts.message || ('sync ' + new Date().toISOString().slice(0, 19).replace('T', ' '));
+    /* 提交时间戳用北京时刻（dates.js 口径）：以前是 UTC，git log 里总是比手表慢 8 小时 */
+    const msg = opts.message || ('sync ' + shanghaiToday() + ' ' + shanghaiHhmm(new Date().toISOString()));
     /* 显式给身份：用户机器上没配 git user 时 commit 会失败，而这不是他该操心的事 */
     const commit = git(dataDir, ['-c', 'user.name=fupan', '-c', 'user.email=fupan@localhost', 'commit', '-q', '-m', msg], remaining(60000));
     if (!commit.ok && !/nothing to commit/.test(commit.error)) { writeStatus(dataDir, { at: new Date().toISOString(), ok: false, error: commit.error }); return { ok: false, error: commit.error }; }

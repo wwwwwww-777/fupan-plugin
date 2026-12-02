@@ -2,6 +2,7 @@
 /* 缝 C：视图模型纯函数 — (reports) → view model；标签表（四问/旧八阶段 → 中文）。 */
 const assert = require('assert');
 const vm = require('../server/view-model');
+const dates = require('../server/dates.js');
 const { buildViewModel, stageLabel, orderedStageKeys, STAGE_ORDER, firstSentence, summaryOf, TAG_VOCAB, TAG_IDS } = vm;
 
 const sample = [
@@ -59,5 +60,17 @@ const vmOcc = buildViewModel([
 ]);
 ok(vmOcc.days[0].items[0].title === '早导入', '组内排序用 occurred_at（回填稿按交付时间排，不按导入时间）');
 ok(vmOcc.days[0].items[0].time === '2026-10-01T10:00:00.000Z', 'time 字段用 occurred_at');
+
+// -- v0.15.1 时区口径：UTC ISO 按北京日期归天，不按 UTC 日期（dates.js 是唯一来源）--
+ok(dates.shanghaiDay('2026-01-20T16:30:00.000Z') === '2026-01-21', '北京 1-21 00:30（UTC 20 日 16:30）归 1-21，不归 UTC 日期 1-20');
+ok(dates.shanghaiDay('2026-12-01T04:43:33.480Z') === '2026-12-01', '北京 12:43 归同一天');
+ok(dates.shanghaiDay('2026-01-20T04:43:00+08:00') === '2026-01-20', '带 +08:00 的按北京换算');
+ok(dates.shanghaiDay('2026-09-03T00:00:00') === '2026-09-03', '无时区标记的取字面日期（回填稿的零点兜底）');
+ok(dates.shanghaiDay('') === '' && dates.shanghaiDay('昨天') === '', '不合法输入返回空串');
+ok(/^\d{4}-\d{2}-\d{2}$/.test(dates.shanghaiShift(-1)), 'shanghaiShift(-1) 是合法日期（补发窗口的昨天）');
+const vmTz = buildViewModel([
+  { id: '2026-01-21_earlybird', title: '凌晨零点半的交付', created_at: '2026-01-20T16:30:00.000Z', occurred_at: '2026-01-20T16:30:00.000Z', date: '2026-01-21', stages: { what: 'w' } }
+]);
+ok(vmTz.days[0].date === '2026-01-21', '北京 0~8 点的交付按北京日期分组（面板不归到 UTC 昨天）');
 
 console.log('SEAM C: ' + passed + ' PASS');

@@ -43,9 +43,10 @@ function call(method, params) {
 const callTool = (name, args) => call('tools/call', { name, arguments: args });
 const readTool = (r) => JSON.parse(r.content[0].text);
 
+/* 「今天」与 server 同口径（北京日期）：CI 的 ubuntu runner 是 UTC，
+   用本地日期会在 16:00-24:00 UTC 窗口与 server 盖的上海日期差一天 */
 function todayStr() {
-  const d = new Date();
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  return require('../server/dates.js').shanghaiToday();
 }
 const dayFile = () => path.join(DATA_DIR, 'reports', todayStr() + '.json');
 /* v0.8 起交付是"一份一个文件"，测试不再直读日文件——走与被测代码同一条存储层 */
