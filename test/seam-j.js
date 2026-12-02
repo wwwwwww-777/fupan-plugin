@@ -66,6 +66,15 @@ ok(d2.checks.some((c) => c.id === 'data.junk' && c.level === 'ok'), '没有残�
 const missing = doctor({ dataDir: path.join(DIR, 'not-there') });
 ok(missing.ok === false && missing.checks.some((c) => c.id === 'data.dir' && c.level === 'fail'), '数据目录不存在时明确报错');
 
+// v0.15：分数存在但口径是旧规则算的（quality.rules 缺失/落后）→ 点名重算，不再谎报「全部带质量分」
+const DIR2 = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-j-stale-'));
+const store2 = storage.open(DIR2);
+store2.writeDelivery({ id: '2026-03-03_eeeeeeeeeeeeeeee', date: '2026-03-03', hash: 'eeeeeeeeeeeeeeee', title: '旧分数的交付', summary: '有结论', stages: { what: '做了什么' }, created_at: '2026-03-03T09:00:00.000Z', quality: { score: 50, dims: { budgets: 0, antiBoilerplate: 5 }, issues: [] } });
+store2.writeDelivery({ id: '2026-03-04_ffffffffffffffff', date: '2026-03-04', hash: 'ffffffffffffffff', title: '新分数的交付', summary: '有结论', stages: { what: '做了什么' }, created_at: '2026-03-04T09:00:00.000Z', quality: rules.qualityScore({ title: '新分数的交付', summary: '有结论', stages: { what: '做了什么' }, source: 'live', date: '2026-03-04', provenance: 'p' }) });
+const dStale = doctor({ dataDir: DIR2 });
+const staleCheck = dStale.checks.find((c) => c.id === 'data.contract');
+ok(staleCheck && staleCheck.level === 'warn' && /1 份分数是旧规则算的/.test(staleCheck.detail), '旧规则的分数被点名重算（新戳的记录不算 stale）');
+
 /* ---- 三、跨平台安装器（只断言生成物，不碰系统） ---- */
 const opts = sched.parseArgs(['--at', '21:00', '--data-dir', DIR, '--days', '2']);
 ok(opts.hour === 21 && opts.minute === 0, '--at 21:00 解析成 21:00');

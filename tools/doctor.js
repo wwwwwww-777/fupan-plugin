@@ -16,6 +16,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const { VERSION, SCHEMA } = require(path.join(ROOT, 'server', 'version.js'));
 const { open } = require(path.join(ROOT, 'server', 'storage.js'));
+const { RULES_VERSION } = require(path.join(ROOT, 'server', 'rules.js'));
 
 function parseArgs(argv) {
   const out = { dataDir: process.env.FUPAN_DATA_DIR || path.join(os.homedir(), '.dsh-fupan'), json: false };
@@ -77,11 +78,17 @@ function doctor(opts) {
 
   /* 3. 契约：缺字段是「旧记录」，不是坏数据，但要说出来 */
   const noQuality = reports.filter((r) => !r.quality || typeof r.quality.score !== 'number').length;
+  /* 分数存在但口径是旧规则算的（quality.rules 缺失或代数落后）：v0.14 实测 137 份
+     全部停在 v0.11 的旧维度名上，doctor 却报「全部记录带质量分」——旧分数和新分数
+     根本不可比，面板按它排序就是在排噪声。 */
+  const staleRules = reports.filter((r) => r.quality && typeof r.quality.score === 'number' && r.quality.rules !== RULES_VERSION).length;
   const noSummary = reports.filter((r) => !String(r.summary || '').trim()).length;
   const noCore = reports.filter((r) => r.source !== 'backfill' && !(String(r.pivot || '').trim() && String(r.insight || '').trim())).length;
-  add(noQuality ? 'warn' : 'ok', 'data.contract', noQuality
+  add(noQuality || staleRules ? 'warn' : 'ok', 'data.contract', noQuality
     ? noQuality + ' 份没有质量分：读取只升级 schema，不会自动重算；跑 node tools/score-reports.js 补算'
-    : '全部记录带质量分');
+    : staleRules
+      ? staleRules + ' 份分数是旧规则算的（quality.rules ≠ ' + RULES_VERSION + '）：跑 node tools/score-reports.js 重算，旧分数与新分数不可比'
+      : '全部记录带质量分（规则代数 ' + RULES_VERSION + '）');
   add(noSummary ? 'warn' : 'ok', 'data.summary', noSummary ? noSummary + ' 份没有一句话结论（日报里只剩标题）' : '全部带一句话结论');
   add('info', 'data.core', noCore ? noCore + ' 份缺 pivot/insight（存量不补：宁缺勿造）' : '全部有核心');
 
