@@ -137,7 +137,14 @@ function doctor(opts) {
   let status = null;
   try { status = JSON.parse(fs.readFileSync(path.join(opts.dataDir, '.sync-status.json'), 'utf8')); } catch { status = null; }
   if (!status) add('warn', 'sync.status', '还没有同步记录（没配远端仓库时正常）');
-  else add(status.ok ? 'ok' : 'fail', 'sync.status', (status.ok ? '上次同步成功' : '上次同步失败：' + String(status.error || '').slice(0, 120)) + '（' + status.at + '）');
+  else {
+    /* 失败但排着自动重试（v0.16）＝ 正在自愈，降为 warn；彻底失败才是 fail */
+    const retrying = status.retry && status.retry.nextAt;
+    const level = status.ok ? 'ok' : (retrying ? 'warn' : 'fail');
+    const base = status.ok ? '上次同步成功' : '上次同步失败：' + String(status.error || '').slice(0, 120);
+    const tail = retrying ? '；自动重试第 ' + status.retry.attempt + ' 次排在 ' + status.retry.nextAt : '';
+    add(level, 'sync.status', base + '（' + status.at + '）' + tail);
+  }
   const cloud = fs.existsSync(path.join(opts.dataDir, '.github', 'workflows', 'digest.yml'));
   add(cloud ? 'ok' : 'warn', 'sync.cloud', cloud ? '云端 workflow 已就位（Actions 兜底可用）' : '没有云端 workflow：关机就发不出日报（跑 node tools/setup-cloud-digest.js）');
   const workflow = fs.existsSync(path.join(opts.dataDir, '.github', 'workflows', 'digest.yml'))

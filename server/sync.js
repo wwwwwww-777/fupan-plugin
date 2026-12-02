@@ -123,15 +123,62 @@ function syncNow(dataDir, opts) {
 /* Debounce：连续保存只推一次；进程退出前也尽量把最后一次推出去 */
 let timer = null;
 let pendingDir = null;
+
+/* 失败自动重试（v0.16）：github.com 实测间歇连不上（ETIMEDOUT 后重试即好），
+   但以前失败只写状态文件，靠下次保存或手动救。退避序列 30s → 2m → 10m → 每小时封顶，
+   成功即复位。序列可通过参数注入（测试用 [1,1,1] 微延迟）。 */
+const RETRY_DELAYS = [30 * 1000, 2 * 60 * 1000, 10 * 60 * 1000, 60 * 60 * 1000];
+let retryTimer = null;
+let retryAttempt = 0;
+let retryDelays = RETRY_DELAYS;
+
+function computeRetryDelay(attempt, delays) {
+  const seq = delays || RETRY_DELAYS;
+  return seq[Math.min(attempt, seq.length - 1)];
+}
+
+/* 一次同步 + 失败记账 + 排重试。scheduleSync 的 debounce 到点走这里。 */
+function runSync(dataDir, delays) {
+  const r = syncNow(dataDir);
+  if (r.ok) {
+    if (retryAttempt > 0 || retryTimer) {
+      retryAttempt = 0;
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      const st = readStatus(dataDir);
+      if (st && st.retry) { delete st.retry; writeStatus(dataDir, st); }
+    }
+  } else {
+    console.error('数据同步失败（本次保存仍然成功，云端可能缺这一条）：' + r.error);
+    scheduleRetry(dataDir, delays);
+  }
+  return r;
+}
+
+function scheduleRetry(dataDir, delays) {
+  if (delays) retryDelays = delays;
+  const delay = computeRetryDelay(retryAttempt, retryDelays);
+  retryAttempt++;
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = setTimeout(function () {
+    retryTimer = null;
+    runSync(dataDir, retryDelays);
+  }, delay);
+  if (retryTimer.unref) retryTimer.unref();
+  /* 状态文件里带排到几点、第几次：doctor 能看出「正在退避重试」而不是「死了」 */
+  try {
+    const st = readStatus(dataDir) || {};
+    st.retry = { attempt: retryAttempt, nextAt: new Date(Date.now() + delay).toISOString() };
+    writeStatus(dataDir, st);
+  } catch { /* 状态写不进不影响重试本身 */ }
+}
+
 function scheduleSync(dataDir, delayMs) {
   if (!isRepo(dataDir)) return { scheduled: false, reason: 'no-repo' };
   pendingDir = dataDir;
   if (timer) clearTimeout(timer);
   timer = setTimeout(function () {
     timer = null;
-    const dir = pendingDir;
-    const r = syncNow(dir);
-    if (!r.ok) console.error('数据同步失败（本次保存仍然成功，云端可能缺这一条）：' + r.error);
+    runSync(pendingDir);
   }, typeof delayMs === 'number' ? delayMs : 3000);
   if (timer.unref) timer.unref();
   return { scheduled: true };
@@ -144,4 +191,5 @@ function flushSync() {
   return syncNow(pendingDir, { budgetMs: 20000 });
 }
 
-module.exports = { GITIGNORE, isRepo, readStatus, syncNow, scheduleSync, flushSync, readToken };
+module.exports = { GITIGNORE, isRepo, readStatus, syncNow, scheduleSync, flushSync, readToken,
+  runSync, computeRetryDelay, RETRY_DELAYS };

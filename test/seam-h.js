@@ -82,6 +82,26 @@ async function main() {
   ok(r4.ok === false && r4.pushed === false && typeof r4.error === 'string', '推送失败返回结构化错误（不抛、不阻塞保存）');
   ok(sync.readStatus(broken.data).ok === false, '失败也记进状态文件（面板能看见）');
 
+  // 6b. 失败自动退避重试（v0.16）：runSync 失败排重试，远端修好后成功复位
+  ok(sync.computeRetryDelay(0, [10, 20, 30]) === 10, '退避序列第 1 档');
+  ok(sync.computeRetryDelay(2, [10, 20, 30]) === 30, '退避序列末档');
+  ok(sync.computeRetryDelay(9, [10, 20, 30]) === 30, '超过序列长度后封顶（不无限增长）');
+  const retryPair = makePair();
+  git(retryPair.data, ['remote', 'set-url', 'origin', path.join(tmp('fupan-nope2-'), 'missing.git')]);
+  const rRetry1 = sync.runSync(retryPair.data, [5, 5]);
+  ok(rRetry1.ok === false, 'runSync 失败同样返回结构化错误');
+  const stRetry = sync.readStatus(retryPair.data);
+  ok(stRetry.retry && stRetry.retry.attempt === 1 && stRetry.retry.nextAt, '失败后状态文件记录第 1 次重试与下次时间');
+  await new Promise((r) => setTimeout(r, 40));
+  const stRetry2 = sync.readStatus(retryPair.data);
+  ok(stRetry2.retry && stRetry2.retry.attempt >= 2, '退避到点后自动再试，attempt 递增（自愈进行中）');
+  git(retryPair.data, ['remote', 'set-url', 'origin', retryPair.origin]);
+  fs.writeFileSync(path.join(retryPair.data, 'reports', '2026-01-23_r.json'), JSON.stringify({ id: '2026-01-23_r' }));
+  const rRetry2 = sync.runSync(retryPair.data, [5, 5]);
+  ok(rRetry2.ok === true, '远端修好后重试链路成功推上');
+  const stRetry3 = sync.readStatus(retryPair.data);
+  ok(!stRetry3.retry, '成功后重试状态清除（不再显示自愈中）');
+
   // 7. 端到端：save_report 之后自动同步（不用等用户手动跑）
   const e2e = makePair();
   const serverPath = path.join(ROOT, 'server', 'mcp-server.js');
