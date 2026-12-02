@@ -1,7 +1,7 @@
 # 02 collectDay 跨日臂月份窗口
 
 Status: ready-for-human
-Fixed-in: 4c36cd0
+Fixed-in: 042e681
 
 ## 问题
 collectDay 每次跑 query({limit:1000000}) 全量扫描所有日期目录。145 份无感，

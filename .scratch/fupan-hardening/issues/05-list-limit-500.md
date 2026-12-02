@@ -1,7 +1,7 @@
 # 05 list_reports 默认上限 500
 
 Status: ready-for-human
-Fixed-in: 78dc1c0
+Fixed-in: 10a80af
 
 ## 问题
 默认 200，存量 145 且日均 5-8 份，1-2 个月撞截断。

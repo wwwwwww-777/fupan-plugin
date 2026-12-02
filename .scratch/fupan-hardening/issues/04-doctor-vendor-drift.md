@@ -1,7 +1,7 @@
 # 04 doctor 云端 vendor 漂移检查
 
 Status: ready-for-human
-Fixed-in: b7ffafa
+Fixed-in: 8a5c4be
 
 ## 问题
 每次改 digest/server 代码都要手动 re-vendor 到数据仓库 .digest/，忘了云端就

@@ -1,7 +1,7 @@
 # fupan v0.16：可移植性与健壮性收口
 
 Status: ready-for-human
-Fixed-in: v0.16.0（11e9f97…1125451 + 文档/再vendor 收尾）
+Fixed-in: v0.16.0（dc71801…74ddca7 + 文档/再vendor 收尾）
 
 ## 背景
 

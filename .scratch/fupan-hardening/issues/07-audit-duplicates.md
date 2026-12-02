@@ -1,7 +1,7 @@
 # 07 同题重复检测工具
 
 Status: ready-for-human
-Fixed-in: 1125451
+Fixed-in: 74ddca7
 
 ## 问题
 同一交付多轮修补会产生多条记录（保存时只有 ≥4 同题警告），没有盘点工具。
