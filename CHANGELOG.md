@@ -2,6 +2,17 @@
 
 本文件按交付记录变更；更早的逐缝变更日志见 README「变更日志」章节。
 
+## v0.15.0（2026-12）
+
+主题：存量质量陷阱收口——「质量差」的三个真凶（旧规则分数、回填稿被当当场稿扣分、午夜缝丢日报）都有机器防线了。
+
+- 质量分带规则代数戳（quality.rules，当前 4）：doctor 能发现「分数是旧规则算的」（此前 137 份存量全部停在 v0.11 维度名上，doctor 却报全部带分）。
+- 保存防线：provenance 自述回填/非当场而漏传 source 的，按 backfill 收（共用 rules.BACKFILL_PROVENANCE_RE）；回填稿没给 occurred_at 按 date 零点收。
+- 保存返回体新增 action:"rewrite" + action_message：当场稿缺 pivot/insight 或 <60 分时，给出「带 id 覆写」的明确指令（135/137 存量证明 warning 模型不看，11-30 的 64 份收短改写证明明确指令有效）。
+- 口径统一：面板（view-model）与日报（digest collectDay）的「一天」都按 occurred_at 日期 → id 日期判定。修复两个实测 bug：21:00 推送后午夜前保存的交付永远不进任何日报；62 份扫描稿全部挤在导入日 11-26，面板看不到真实交付分布。
+- 新增 tools/clean-backfill-meta.js：存量清洗（source 归位 + occurred_at 兜底 + 重算分），幂等、可追溯（timeline 记录）、--dry-run。
+- 存量迁移实测：137 份，均分 39 → 75（0-39 段 83→9，80+ 段 2→55）；11-26 扫描日消失，记录回到真实交付日；12-01 日报补进午夜缝里的 1 份。
+
 ## v0.14.0（2026-12）
 
 - 新增：日报账本（`complete` 半份标记）、八维质量分（`server/rules.js`）、`evidence` 凭据段、`reject_report` 打回闭环、`tools/doctor.js` 体检、`tools/install-schedule.js` 跨平台定时任务、云端 setup 工具。

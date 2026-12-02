@@ -64,8 +64,9 @@ const SAVE_DESCRIPTION = [
   'session 填当前对话的真实会话 id（shell 环境变量 DSH_SESSION_ID）；留空时服务端会兜底，仍为空则面板看不到这份复盘。',
   '兜底扫描回填历史会话时：额外传 date（YYYY-MM-DD，交付发生日，不能是未来）+ 该会话的真实 session id，把复盘落到交付当天而不是今天。',
   '改稿：把要改的那份的 id 一起传回来——整份替换内容、保留 id 与 created_at、追加 note 进 timeline，不新增一条。',
-  '来源：当场写默认 source=live；事后补写历史交付必须 source=backfill，且只填 title + summary（不写四问散文，两种文体不混池）。',
-  '时间：occurred_at 是交付真实发生时间（ISO 8601）。回填时必填，否则日报会按写入日期把它归到错误的日期。',
+  '来源：当场写默认 source=live；事后补写历史交付必须 source=backfill，且只填 title + summary（不写四问散文，两种文体不混池）。漏传 source 但 provenance 自述是回填/非当场生成的，服务端按 backfill 收并告警说明。',
+  '时间：occurred_at 是交付真实发生时间（ISO 8601）。回填稿没传时按 date 的零点收——面板与日报都按「occurred_at 的日期，否则 id 的日期」归天，不再落到写入那天。',
+  '保存返回体若带 action:"rewrite" + action_message：说明已落盘但缺 pivot/insight 或分数偏低——请在同一场对话补写后带 id 覆写（其余字段原样重传，不会新增一条）；写不出真实的判断转折就如实保持现状，不要为了分数编。',
   'methodology_tags 从受控词表里选 ≤3 个：测试先行 / 程序化验证 / 数据只增不毁 / 小步可验证 / 先定位再动手 / 优雅降级 / 复用现有通道 / 端到端实跑 / 写给读者看 / 默认更安全 / 不确定就说出来。词表外的标签仍会保存，但聚类用不上。',
   '保存成功后：若当前会话有 gbrain 的 capture 工具可用，顺手 capture 同一份复盘（含出处）；不可用则跳过。'
 ].join('');
