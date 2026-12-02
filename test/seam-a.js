@@ -379,6 +379,12 @@ async function main() {
   ok(inferredRec.occurred_at === '2026-01-16T00:00:00', '回填稿没给 occurred_at 时按 date 零点收，不落空串');
   ok(inferred.action === undefined, '回填稿不要求补写核心字段（宁缺勿造）');
 
+  const mentionsBackfill = readTool(await callTool('save_report', {
+    title: '修好回填通道的当场稿', stages: { what: '修了回填漏字段的洞' },
+    provenance: '用户「回填怎么漏了」这条消息起的对话'
+  }));
+  ok(findRec(todayStr(), mentionsBackfill.id).source === 'live', 'provenance 只是提到「回填」话题不误判 backfill（只认「非当场」）');
+
   const lowLive = readTool(await callTool('save_report', {
     title: '缺核心的当场稿', summary: '只有形式没有判断',
     stages: { what: '做了个东西。', how: '写完了。', verify: '跑过了' },

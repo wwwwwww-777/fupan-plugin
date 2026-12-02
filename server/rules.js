@@ -43,9 +43,11 @@ const PIVOT_BEFORE_RE = /原以为|原来以为|以为/;
 const PIVOT_AFTER_RE = /于是|所以改|改成|改为|换成/;
 const COMPARE_RE = /没选|没有选|而不是|不选|放弃|否决|换掉|没做|没采用|没走|没用/;
 /* provenance 自述是「事后补写」的特征词：save 时的 source 推断和存量清洗共用一条判定，
- * 两处口径漂移会让同一批稿子一边豁免一边扣分。只认 回填/非当场——「扫描」「兜底」
- * 在当场稿的出处里也会出现（先扫了会话日志再当场写），认它们会误伤 live 稿。 */
-const BACKFILL_PROVENANCE_RE = /回填|非当场/;
+ * 两处口径漂移会让同一批稿子一边豁免一边扣分。只认「非当场」——实测 111 份扫描稿
+ * 全部带这个词；而「回填」「扫描」「兜底」在当场稿的出处里也会出现（比如一场
+ * 「修好回填通道」的交付，provenance 写『用户「回填漏了」起的对话』），认它们会
+ * 把 live 稿误判成 backfill、悄悄豁免掉核心字段纪律。 */
+const BACKFILL_PROVENANCE_RE = /非当场/;
 
 function lines(s) {
   return (typeof s === 'string' ? s : '').split(/\n/).map((x) => x.trim()).filter(Boolean);

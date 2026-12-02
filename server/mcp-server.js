@@ -64,7 +64,7 @@ const SAVE_DESCRIPTION = [
   'session 填当前对话的真实会话 id（shell 环境变量 DSH_SESSION_ID）；留空时服务端会兜底，仍为空则面板看不到这份复盘。',
   '兜底扫描回填历史会话时：额外传 date（YYYY-MM-DD，交付发生日，不能是未来）+ 该会话的真实 session id，把复盘落到交付当天而不是今天。',
   '改稿：把要改的那份的 id 一起传回来——整份替换内容、保留 id 与 created_at、追加 note 进 timeline，不新增一条。',
-  '来源：当场写默认 source=live；事后补写历史交付必须 source=backfill，且只填 title + summary（不写四问散文，两种文体不混池）。漏传 source 但 provenance 自述是回填/非当场生成的，服务端按 backfill 收并告警说明。',
+  '来源：当场写默认 source=live；事后补写历史交付必须 source=backfill，且只填 title + summary（不写四问散文，两种文体不混池）。漏传 source 但 provenance 自述「非当场生成」的，服务端按 backfill 收并告警说明。',
   '时间：occurred_at 是交付真实发生时间（ISO 8601）。回填稿没传时按 date 的零点收——面板与日报都按「occurred_at 的日期，否则 id 的日期」归天，不再落到写入那天。',
   '保存返回体若带 action:"rewrite" + action_message：说明已落盘但缺 pivot/insight 或分数偏低——请在同一场对话补写后带 id 覆写（其余字段原样重传，不会新增一条）；写不出真实的判断转折就如实保持现状，不要为了分数编。',
   'methodology_tags 从受控词表里选 ≤3 个：测试先行 / 程序化验证 / 数据只增不毁 / 小步可验证 / 先定位再动手 / 优雅降级 / 复用现有通道 / 端到端实跑 / 写给读者看 / 默认更安全 / 不确定就说出来。词表外的标签仍会保存，但聚类用不上。',
@@ -217,12 +217,13 @@ function validateReport(args, errs, warns) {
   if (idIn && !/^\d{4}-\d{2}-\d{2}_[0-9a-f]{6,}$/.test(idIn)) {
     errs.push('id 格式应为 <日期>_<hash>（从上次保存的返回体或 list_reports 里取）');
   }
-  /* source 缺省不再一律当 live：provenance 自述是回填/扫描稿的按 backfill 收。
-     11-26 的 62 份扫描稿就是漏传 source，被当当场稿按核心字段扣分，occurred_at 还空着。 */
+  /* source 缺省不再一律当 live：provenance 自述「非当场生成」的按 backfill 收。
+     11-26 的 62 份扫描稿就是漏传 source，被当当场稿按核心字段扣分，occurred_at 还空着。
+     只认「非当场」：当场稿的出处可能提到回填这个话题，不能据此误判（rules.BACKFILL_PROVENANCE_RE）。 */
   let source = (args.source === undefined || args.source === '') ? '' : String(args.source);
   if (source === '' && rules.BACKFILL_PROVENANCE_RE.test(provenance)) {
     source = 'backfill';
-    warns.push('source 没给，但 provenance 自述是回填/扫描稿：按 backfill 收（核心字段纪律只对当场稿生效）。若这真是当场写的，请显式传 source:"live"');
+    warns.push('source 没给，但 provenance 自述非当场生成：按 backfill 收（核心字段纪律只对当场稿生效）。若这真是当场写的，请显式传 source:"live"');
   }
   if (source === '') source = 'live';
   if (SOURCE_VALUES.indexOf(source) < 0) errs.push('source 只能是 live 或 backfill');
