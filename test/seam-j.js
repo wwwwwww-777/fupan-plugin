@@ -140,6 +140,24 @@ ok(store5.readDelivery('2026-03-08_4444444444444444').rec.summary === undefined,
 const drvAgain = deriveSummaries({ dataDir: DIR5 });
 ok(drvAgain.derived === 0, '派生幂等：第二遍什么也不动');
 
+// v0.16 同题重复盘点：归一化分组 ≥2 才报，只报告不合并
+const { auditDuplicates, normalizeTitle } = require('../tools/audit-duplicates.js');
+ok(normalizeTitle('  复盘 v0.5：修缺陷 ') === '复盘 v0.5：修缺陷', '归一化压空白');
+ok(normalizeTitle('复盘 v1.2.3') === '复盘', '归一化剥尾部版本号');
+ok(normalizeTitle('复盘（补）') === '复盘', '归一化剥括注后缀');
+ok(normalizeTitle('tech-intel — 爬取三层改造') === 'tech-intel', '归一化剥破折号尾巴（主标题分组）');
+const DIR6 = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-j-dup-'));
+const store6 = storage.open(DIR6);
+store6.writeDelivery({ id: '2026-03-10_6666666666666666', date: '2026-03-10', hash: '6666666666666666', title: 'tech-intel — 爬取三层改造', summary: 'a', stages: { what: 'x' }, created_at: '2026-03-10T09:00:00.000Z' });
+store6.writeDelivery({ id: '2026-03-11_7777777777777777', date: '2026-03-11', hash: '7777777777777777', title: 'tech-intel — 简报瘦身', summary: 'b', stages: { what: 'y' }, created_at: '2026-03-11T09:00:00.000Z' });
+store6.writeDelivery({ id: '2026-03-12_8888888888888888', date: '2026-03-12', hash: '8888888888888888', title: '完全不同的一件事', summary: 'c', stages: { what: 'z' }, created_at: '2026-03-12T09:00:00.000Z' });
+const dup1 = auditDuplicates({ dataDir: DIR6 });
+ok(dup1.total === 3 && dup1.duplicateGroups === 1, '同题 2 条聚成 1 组，独题不进组');
+ok(dup1.duplicates[0].key === 'tech-intel' && dup1.duplicates[0].count === 2 && dup1.duplicates[0].span === 2, '组内报出条数与跨度');
+const dupSolo = auditDuplicates({ dataDir: DIR6, min: 3 });
+ok(dupSolo.duplicateGroups === 0, 'min=3 时 2 条的组不再报告');
+ok(dup1.duplicates[0].items.every((it) => it.id && typeof it.score !== 'undefined'), '组内条目带 id 与分数');
+
 /* ---- 三、跨平台安装器（只断言生成物，不碰系统） ---- */
 const opts = sched.parseArgs(['--at', '21:00', '--data-dir', DIR, '--days', '2']);
 ok(opts.hour === 21 && opts.minute === 0, '--at 21:00 解析成 21:00');
