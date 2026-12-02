@@ -1,6 +1,7 @@
 # 06 存量 summary 派生工具
 
-Status: ready-for-agent
+Status: ready-for-human
+Fixed-in: a581f14
 
 ## 问题
 62 份扫描器回填记录无 summary（日报一行只剩标题，summary 维度丢 10 分）。

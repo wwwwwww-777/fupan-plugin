@@ -1,6 +1,7 @@
 # 03 同步失败自动退避重试
 
-Status: ready-for-agent
+Status: ready-for-human
+Fixed-in: 18544d0
 
 ## 问题
 github.com 间歇连不上（实测 ETIMEDOUT 后重试即好），但 syncNow 失败只写

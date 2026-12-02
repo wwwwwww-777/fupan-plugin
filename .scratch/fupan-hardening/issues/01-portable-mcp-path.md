@@ -1,6 +1,7 @@
 # 01 MCP 挂载路径可移植化
 
-Status: ready-for-agent
+Status: ready-for-human
+Fixed-in: 11e9f97
 
 ## 问题
 cordis.patch.yml 的 fupan-mcp args[0] 读 process.env.DSH_PROFILE_DIR——它从不在

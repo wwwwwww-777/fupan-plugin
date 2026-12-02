@@ -55,10 +55,27 @@ AI 使用者的普遍痛点：**结果留下了，过程蒸发了**。哪里报�
 dsh plugin --profile <你的profile> add <本仓库路径>
 ```
 
-- MCP server 路径经 DSH_PROFILE_DIR 自动定位（!!js 表达式），任意机器任意 clone 位置可用
+- MCP server 路径解析顺序（v0.16 起）：`!!js ctx.get('profileContext').dir`（dsh-base 官方
+  patch 同款手法，生产已验证）→ 环境变量 `DSH_PROFILE_DIR` → 开发机路径兜底。前两条都失效的
+  极端情况才落到第三条——**换机器/挪 clone 位置不需要改配置**
+- 两种安装形态：
+  - **开发模式**（本仓日常）：profile 的 `package.json` 写 `"fupan-plugin": "link:D:/dsh/fupan-plugin"`
+    生成软链接，仓库改动即时生效（改 `mcp-server.js` 这类 server 文件要重启 dsh web；改
+    tools/ 下的脚本不用）
+  - **正式安装**（别的机器）：`npm pack` 出 tarball 后写进 profile 依赖再装——文件是拷贝，
+    不跟着仓库走，升级要重装。挪了仓库位置记得重跑 `node tools/install-schedule.js`
+    （定时任务里的 digest 路径是安装时解析的绝对路径）
 - 数据存储（v0.8 起）：**一份交付一个文件** `~/.dsh-fupan/reports/<yyyy-mm>/<id>.json`（纯文本 JSON，人可读；tmp+rename 原子写）。老日文件 `reports/YYYY-MM-DD.json` 仍可读，写入时惰性拆成新布局，原件移到 `reports/_legacy/`；损坏文件隔离为 `*.corrupt-<时间戳>`（原字节保留），绝不静默覆盖
 - 存量迁移：`node tools/migrate-reports.js --dry-run` 先看数，再去掉 `--dry-run` 执行（幂等、可回滚：原件在 `_legacy/`）
 - 卸载：`dsh plugin --profile <profile> remove fupan-plugin`
+
+### 凭据安全（建议动作）
+
+`github.env` 里的 `GH_TOKEN` 如果是你的**全账号令牌**（能建仓库、能发讨论），建议换成
+GitHub **细粒度令牌**（fine-grained）：Settings → Developer settings → Fine-grained tokens →
+Generate new token，Repository access 只勾 fupan 数据仓库，Permissions 只给 Contents 读写。
+数据目录里的 token 只用于 `git push`，不需要更多权限——权限最小化的损失是零，收益是
+token 泄漏时爆炸半径只有一个私有仓库。
 
 ## 使用
 
@@ -389,5 +406,28 @@ v0.13 修的是「出错时会怎样」，这一版修的是「越改越难改�
 **云端已同步**：`version.js` 一起 vendored 进 `.digest/server/`，`workflow_dispatch` 实测 `completed success`。
 
 **生效方式**：MCP 子进程与面板宿主都改了（storage 盖章/升级、规则表），重启 `dsh web` 后生效。ADR 见 `docs/adr/0008-single-rule-source-and-portability.md`。
+
+## v0.16.0 变更（可移植、自愈、存量收口）
+
+上一轮 review 盘出的四类遗留问题一次修完。设计笔记在 `.scratch/fupan-hardening/`（spec + 7 张工单）。
+
+**可移植**
+- MCP server 路径三级解析：`!!js ctx.get('profileContext').dir`（dsh-base patch 同款手法）→ `DSH_PROFILE_DIR` → 开发机兜底。此前 `DSH_PROFILE_DIR` 从不进 web 进程环境，硬编码路径永远赢
+- README 安装章节补两种安装形态（link 开发模式 vs tarball 正式模式）与 GH_TOKEN 细粒度化步骤
+
+**健壮**
+- 同步失败自动退避重试：30s → 2m → 10m → 每小时封顶，成功即复位；重试状态写进 `.sync-status.json`，doctor 把「正在自愈」降为 warn
+- doctor 新增 `sync.vendor`：云端 vendored 代码与本地逐文件对比，漂移点名重拷（第一次跑就抓到真实漂移）。VENDOR 清单从 setup-cloud-digest 导出，单一来源
+- `list_reports` 默认上限 200 → 500（存量 145，日均 5-8 份，两个月内会撞截断）
+
+**性能**
+- 日报跨日臂改月份窗口查询（目标月 ±1），`storage.query` 支持 `months` 过滤——不再为一份补发 stat 全部历史文件。边界：occurred_at 与 id 日期相差超一个月的极端改写不进日报（注释声明）
+
+**存量与功能债**
+- 62 份回填记录补派生 summary（what 首句、60 字预算内优先自然边界截断），80+ 分段 61 → 101；当场稿缺 summary 不代笔（写作纪律归保存路径）
+- 同题重复盘点工具 `audit-duplicates`：归一化标题分组、只报告不合并——真实数据盘出 3 组，其中一组两条 summary 一字不差
+
+**生效方式**：`mcp-server.js` / `sync.js` / `storage.js` 改动需重启 `dsh web`；`digest.js` 与 tools/ 立即生效。云端 `.digest/` 已随本版 re-vendor。
+
 
 
