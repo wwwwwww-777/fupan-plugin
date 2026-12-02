@@ -366,6 +366,44 @@ async function main() {
   }));
   ok(rerun.duplicate === true, '拆分后再存同内容按 hash 幂等（不会因为拆分多出一份）');
 
+  // -- v0.15 回填防线与行动指令：source 推断 / occurred_at 兜底 / rewrite action / 规则代数戳 --
+  const inferred = readTool(await callTool('save_report', {
+    title: '兜底扫描出来的历史稿', stages: { what: '历史交付', verify: '日志可查' },
+    summary: '补上存量里漏掉的交付',
+    provenance: '兜底扫描回填：会话日志分析，非当场生成', date: '2026-01-16'
+  }));
+  ok(inferred.ok === true, '漏传 source 的回填稿可保存');
+  ok(/backfill/.test((inferred.warnings || []).join(';')), 'provenance 自述回填时明说按 backfill 收');
+  const inferredRec = findRec('2026-01-16', inferred.id);
+  ok(inferredRec.source === 'backfill', 'source 推断为 backfill（核心字段纪律不适用）');
+  ok(inferredRec.occurred_at === '2026-01-16T00:00:00', '回填稿没给 occurred_at 时按 date 零点收，不落空串');
+  ok(inferred.action === undefined, '回填稿不要求补写核心字段（宁缺勿造）');
+
+  const lowLive = readTool(await callTool('save_report', {
+    title: '缺核心的当场稿', summary: '只有形式没有判断',
+    stages: { what: '做了个东西。', how: '写完了。', verify: '跑过了' },
+    evidence: 'node test/seam-a.js → PASS',
+    provenance: 'seam-a v0.15'
+  }));
+  ok(lowLive.action === 'rewrite' && lowLive.action_message.indexOf(lowLive.id) >= 0, '缺核心的当场稿返回 rewrite 行动指令（带 id）');
+  ok(lowLive.quality.core && lowLive.quality.core.complete === false, '返回体带 core 完整度（缺哪个一目了然）');
+  ok(lowLive.quality.rules === 4 && findRec(todayStr(), lowLive.id).quality.rules === 4, '质量分带规则代数戳 rules:4');
+
+  const goodLive = readTool(await callTool('save_report', {
+    title: '核心齐全的当场稿', summary: '读者能拿走判断的交付',
+    stages: {
+      what: '给保存返回体加行动指令。',
+      how: '保存后按 core 完整度与分数决定是否要求覆写。',
+      verify: 'seam-a 断言通过',
+      why: '选行动指令（没选再加一条警告）——因为 135 份存量证明警告模型不看'
+    },
+    pivot: '原以为警告就能让模型补核心，看到 135/137 存量缺 pivot，于是把要求升级为返回体 action 字段',
+    insight: 'FYI 式告警改变不了行为，要求加幂等覆写通道才行',
+    evidence: 'node test/seam-a.js → 断言通过',
+    provenance: 'seam-a v0.15-good'
+  }));
+  ok(goodLive.action === undefined, '核心齐全且达标的稿子不要求覆写（实际分 ' + goodLive.quality.score + '）');
+
   console.log('SEAM A: ' + passed + ' PASS');
   child.kill();
   process.exit(0);

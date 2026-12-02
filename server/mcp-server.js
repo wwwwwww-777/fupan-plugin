@@ -216,7 +216,14 @@ function validateReport(args, errs, warns) {
   if (idIn && !/^\d{4}-\d{2}-\d{2}_[0-9a-f]{6,}$/.test(idIn)) {
     errs.push('id 格式应为 <日期>_<hash>（从上次保存的返回体或 list_reports 里取）');
   }
-  const source = (args.source === undefined || args.source === '') ? 'live' : String(args.source);
+  /* source 缺省不再一律当 live：provenance 自述是回填/扫描稿的按 backfill 收。
+     11-26 的 62 份扫描稿就是漏传 source，被当当场稿按核心字段扣分，occurred_at 还空着。 */
+  let source = (args.source === undefined || args.source === '') ? '' : String(args.source);
+  if (source === '' && rules.BACKFILL_PROVENANCE_RE.test(provenance)) {
+    source = 'backfill';
+    warns.push('source 没给，但 provenance 自述是回填/扫描稿：按 backfill 收（核心字段纪律只对当场稿生效）。若这真是当场写的，请显式传 source:"live"');
+  }
+  if (source === '') source = 'live';
   if (SOURCE_VALUES.indexOf(source) < 0) errs.push('source 只能是 live 或 backfill');
   const occurredAt = typeof args.occurred_at === 'string' ? args.occurred_at.trim() : '';
   if (occurredAt) {
@@ -250,6 +257,20 @@ function attachHints(body) {
   /* 每次保存/覆写都回带版本：模型或面板据此发现「服务端还是旧进程」 */
   body.server_version = VERSION;
   body.schema_version = SCHEMA;
+  return body;
+}
+
+/* 落盘永远成功，但「缺核心/低分」要变成明确的行动指令，不能只靠 FYI 式的 warning——
+   135/137 存量证明 warning 不够：模型交付完就走，读者永远拿不到核心。
+   11-30 的 64 份收短改写证明：模型看到明确的「带 id 覆写」要求时是会照做的。 */
+function attachRewriteAction(body, rec) {
+  if (rec.source === 'backfill') return body; /* 回填稿不要求核心字段（宁缺勿造） */
+  const q = rec.quality || {};
+  if (q.core && q.core.complete && q.score >= 60) return body;
+  body.action = 'rewrite';
+  body.action_message = (q.core && !q.core.complete)
+    ? '已落盘（id ' + rec.id + '），但缺 pivot（判断转折）或 insight（可带走的判断）——这是读者唯一能拿走的东西。请在同一场对话补写后带 id 覆写（其余字段原样重传即可）；写不出真实的转折就如实保持现状，不要为了分数编一条。'
+    : '已落盘（id ' + rec.id + '），但质量分 ' + q.score + ' 偏低。请对照 quality.issues 补写后带 id 覆写（其余字段原样重传即可）。';
   return body;
 }
 
@@ -340,7 +361,7 @@ function saveLocked(r, date, warns, given) {
     const at = day.reports.findIndex(x => x && x.id === prev.id);
     if (at >= 0) day.reports[at] = next; else day.reports.push(next);
     store.writeDelivery(next);
-    const body = attachHints({ ok: true, updated: true, id: prev.id, date, count: day.reports.length, quality: { score: next.quality.score, dims: next.quality.dims, issues: next.quality.issues.slice(0, 10) } });
+    const body = attachRewriteAction(attachHints({ ok: true, updated: true, id: prev.id, date, count: day.reports.length, quality: { score: next.quality.score, dims: next.quality.dims, core: next.quality.core, rules: next.quality.rules, issues: next.quality.issues.slice(0, 10) } }), next);
     if (sync.scheduleSync(DATA_DIR).scheduled) body.data_sync = 'scheduled';
     if (warns.length) body.warnings = warns;
     return { content: [{ type: 'text', text: JSON.stringify(body) }] };
@@ -369,7 +390,9 @@ function saveLocked(r, date, warns, given) {
     id, hash: h, title: r.title, summary: r.summary || '', stages: r.stages, load_bearing: r.loadBearing,
     provenance: r.provenance, methodology_tags: r.tags, session: r.session,
     source: r.source, evidence: r.evidence, pivot: r.pivot || '', insight: r.insight || '',
-    occurred_at: r.occurredAt || (r.source === 'live' ? now : ''),
+    /* 回填稿没给 occurred_at 时按 date 的零点收，而不是空串：
+       空串会让面板/日报把它归到「导入那天」，回填 9 月的稿子跑进 11 月的日报。 */
+    occurred_at: r.occurredAt || (r.source === 'live' ? now : (/^\d{4}-\d{2}-\d{2}$/.test(date) ? date + 'T00:00:00' : '')),
     created_at: now
   };
   if (r.note) rec.timeline = [{ at: now, note: r.note }];
@@ -377,7 +400,7 @@ function saveLocked(r, date, warns, given) {
   lintReport(rec, warns);
   day.reports.push(rec);
   store.writeDelivery(rec);
-  const body = attachHints({ ok: true, duplicate: false, id, date, count: day.reports.length, quality: { score: rec.quality.score, dims: rec.quality.dims, issues: rec.quality.issues.slice(0, 10) } });
+  const body = attachRewriteAction(attachHints({ ok: true, duplicate: false, id, date, count: day.reports.length, quality: { score: rec.quality.score, dims: rec.quality.dims, core: rec.quality.core, rules: rec.quality.rules, issues: rec.quality.issues.slice(0, 10) } }), rec);
   if (sync.scheduleSync(DATA_DIR).scheduled) body.data_sync = 'scheduled';
   if (warns.length) body.warnings = warns;
   return { content: [{ type: 'text', text: JSON.stringify(body) }] };

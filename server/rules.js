@@ -42,6 +42,10 @@ const METRIC_RE = /\d|\/|`|\.js|\.mjs|\.json|node |npm |git |curl |Test|PASS|ass
 const PIVOT_BEFORE_RE = /原以为|原来以为|以为/;
 const PIVOT_AFTER_RE = /于是|所以改|改成|改为|换成/;
 const COMPARE_RE = /没选|没有选|而不是|不选|放弃|否决|换掉|没做|没采用|没走|没用/;
+/* provenance 自述是「事后补写」的特征词：save 时的 source 推断和存量清洗共用一条判定，
+ * 两处口径漂移会让同一批稿子一边豁免一边扣分。只认 回填/非当场——「扫描」「兜底」
+ * 在当场稿的出处里也会出现（先扫了会话日志再当场写），认它们会误伤 live 稿。 */
+const BACKFILL_PROVENANCE_RE = /回填|非当场/;
 
 function lines(s) {
   return (typeof s === 'string' ? s : '').split(/\n/).map((x) => x.trim()).filter(Boolean);
@@ -343,6 +347,6 @@ function qualityScore(record) {
 
 module.exports = {
   BUDGETS, DIM_MAX, RULES, RULES_VERSION, TITLE_MAX, MAX_TAGS, MAX_WHY_CHOICES, MAX_PIVOTS, INSIGHT_MAX, EVIDENCE_MAX,
-  CLAIM_RE, BOILERPLATE, METRIC_RE, PIVOT_BEFORE_RE, PIVOT_AFTER_RE, COMPARE_RE, STAGE_KEYS,
+  CLAIM_RE, BOILERPLATE, METRIC_RE, PIVOT_BEFORE_RE, PIVOT_AFTER_RE, COMPARE_RE, BACKFILL_PROVENANCE_RE, STAGE_KEYS,
   normalize, evaluate, lint, qualityScore
 };
