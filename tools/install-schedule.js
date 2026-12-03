@@ -96,6 +96,13 @@ function buildTaskXml(opts, now) {
   const hhmm = pad(opts.hour) + ':' + pad(opts.minute) + ':00';
   const d = now instanceof Date ? now : new Date();
   const boundary = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + hhmm;
+  // 重试槽 = 主槽 + 1 小时（跨日时日期跟着进位）
+  const retryMinutes = opts.hour * 60 + opts.minute + 60;
+  const retryDate = new Date(d.getTime());
+  retryDate.setDate(retryDate.getDate() + Math.floor(retryMinutes / 1440));
+  const retryBoundary =
+    retryDate.getFullYear() + '-' + pad(retryDate.getMonth() + 1) + '-' + pad(retryDate.getDate()) +
+    'T' + pad(Math.floor((retryMinutes % 1440) / 60)) + ':' + pad(retryMinutes % 60) + ':00';
   const host = process.env.COMPUTERNAME || os.hostname();
   const user = process.env.USERNAME || os.userInfo().username;
   return [
@@ -127,13 +134,22 @@ function buildTaskXml(opts, now) {
     '    <Enabled>true</Enabled>',
     '    <Hidden>false</Hidden>',
     '    <RunOnlyIfIdle>false</RunOnlyIfIdle>',
-    '    <WakeToRun>false</WakeToRun>',
+    '    <WakeToRun>true</WakeToRun>',
     '    <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>',
     '    <Priority>7</Priority>',
     '  </Settings>',
     '  <Triggers>',
     '    <CalendarTrigger>',
     '      <StartBoundary>' + boundary + '</StartBoundary>',
+    '      <Enabled>true</Enabled>',
+    '      <ScheduleByDay>',
+    '        <DaysInterval>1</DaysInterval>',
+    '      </ScheduleByDay>',
+    '    </CalendarTrigger>',
+    // 重试槽：21:00 那一轮若因断网/飞书 5xx 半途失败，22:00 再跑一次
+    //（账本与群内去重保证不会重复发；这一轮通常是 already-pushed 秒退）
+    '    <CalendarTrigger>',
+    '      <StartBoundary>' + retryBoundary + '</StartBoundary>',
     '      <Enabled>true</Enabled>',
     '      <ScheduleByDay>',
     '        <DaysInterval>1</DaysInterval>',

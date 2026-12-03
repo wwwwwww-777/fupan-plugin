@@ -172,6 +172,10 @@ ok(/<StartBoundary>2026-12-03T21:00:00<\/StartBoundary>/.test(xml), 'Windows 任
 ok(/<StartWhenAvailable>true<\/StartWhenAvailable>/.test(xml), 'Windows 任务 XML：错过 21:00 后开机补跑（不再永久丢掉这一晚）');
 ok(/<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/.test(xml) && /<StopIfGoingOnBatteries>false<\/StopIfGoingOnBatteries>/.test(xml), 'Windows 任务 XML：用电池也照跑（21:00 常常正是在用电池）');
 ok(/<ExecutionTimeLimit>PT30M<\/ExecutionTimeLimit>/.test(xml), 'Windows 任务 XML：30 分钟执行上限（不留下僵死的 node 进程）');
+ok(/<WakeToRun>true<\/WakeToRun>/.test(xml), 'Windows 任务 XML：睡眠中也能被唤醒执行（人不在也不丢这一晚）');
+ok(/<StartBoundary>2026-12-03T22:00:00<\/StartBoundary>/.test(xml), 'Windows 任务 XML：22:00 有重试槽（21:00 那轮半途失败还有一次）');
+const retryNextDay = sched.buildTaskXml(sched.parseArgs(['--at', '23:30', '--data-dir', DIR]), new Date(2026, 11, 3, 10, 0, 0));
+ok(/<StartBoundary>2026-12-04T00:30:00<\/StartBoundary>/.test(retryNextDay), '重试槽跨零点时日期正确进位（23:30 → 次日 00:30）');
 ok(xml.indexOf('<' + sched.TASK_NAME) < 0 && xml.indexOf('\\' + sched.TASK_NAME) > 0, 'Windows 任务 XML：任务名固定（重装覆盖同一条）');
 ok(/<Command>"[^"]*fupan-digest\.cmd"<\/Command>/.test(xml), 'Windows 任务 XML：动作跑带补发参数的 .cmd');
 const spaced = sched.parseArgs(['--at', '21:00', '--data-dir', path.join(DIR, 'a b', '.dsh-fupan')]);
