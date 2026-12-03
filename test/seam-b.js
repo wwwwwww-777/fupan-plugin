@@ -350,6 +350,23 @@ async function main() {
   const rFar = await runDigest(['--date', '2026-03-05', '--data-dir', moDir, '--dry-run']);
   ok(lastJson(rFar.out).reason === 'no-deliveries' || lastJson(rFar.out).count === 0, '相差超过一个月的极端改写不进日报（月份窗口边界，注释有声明）');
 
+  // 9d. 云端兜底槽的时间闸门（v0.17）：Actions 的 schedule 触发早于主发时段就整轮静默退出，
+  //     把准点让给 cron-job.org 的主发；迟到的槽照常补发，本机任务（无 GITHUB_EVENT_NAME）不受限。
+  //     ——回归背景：schedule 槽 drift 到 12/1 11:36、12/2 19:37，抢在主发之前发，当天 21:00 已被去重。
+  const gateEarly = await runDigest(['--date', DATE, '--data-dir', dir, '--dry-run'],
+    { GITHUB_EVENT_NAME: 'schedule', FUPAN_CLOUD_NOT_BEFORE: '23:59' });
+  ok(gateEarly.code === 0 && lastJson(gateEarly.out).skipped === 'before-primary-window', '云端 schedule 早于主发时段：静默退出，不抢发');
+  ok(gateEarly.out.indexOf('标题甲') < 0 && gateEarly.out.indexOf('标题乙') < 0, '闸门在渲染之前就退出（不输出任何日报内容）');
+  const gateLate = await runDigest(['--date', DATE, '--data-dir', dir, '--dry-run'],
+    { GITHUB_EVENT_NAME: 'schedule', FUPAN_CLOUD_NOT_BEFORE: '00:00' });
+  ok(gateLate.out.indexOf('before-primary-window') < 0 && lastJson(gateLate.out).count === 3, '过了主发时段的 schedule 槽照常补发（兜底还在）');
+  const gateLocal = await runDigest(['--date', DATE, '--data-dir', dir, '--dry-run'],
+    { FUPAN_CLOUD_NOT_BEFORE: '23:59' });
+  ok(lastJson(gateLocal.out).count === 3, '本机任务（无 GITHUB_EVENT_NAME）不受闸门限制');
+  const gateForced = await runDigest(['--date', DATE, '--data-dir', dir, '--dry-run', '--force'],
+    { GITHUB_EVENT_NAME: 'schedule', FUPAN_CLOUD_NOT_BEFORE: '23:59' });
+  ok(lastJson(gateForced.out).count === 3, '--force 可绕过闸门（人工演练）');
+
   console.log('SEAM B: ' + passed + ' PASS');
   process.exit(0);
 }

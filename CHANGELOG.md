@@ -2,6 +2,29 @@
 
 所有版本变更记录，最新在前。早期版本的逐缝演化叙述保留自原 README。
 
+## v0.17.0 变更（定时可靠性：准点与兜底不再互相踩）
+
+**云端兜底槽的时间闸门**
+- `digest.js` 新增 `cloudScheduleGate`：Actions 的 `schedule` 事件触发时，北京时区早于
+  `FUPAN_CLOUD_NOT_BEFORE`（默认 21:00）就整轮静默退出，把准点让给 cron-job.org 的主发；
+  迟到（≥ 闸门）的槽照常补发，兜底仍在；`--force` 可绕过。本机任务与 `workflow_dispatch`
+  都不带 `schedule` 事件，不受影响
+- 背景（实测）：GitHub cron 是 best-effort，12/1 11:36、12/2 19:37 都在 21:00 之前把当天的
+  日报发掉了，21:00 的主发只能被去重跳过——群里收到的是白天某一刻的日报。11/26~12/3 里
+  只有 1 天是 21:00 准点
+
+**Windows 计划任务的设置（病根）**
+- `tools/install-schedule.js` 不再用 `schtasks /SC DAILY`：那条路只会落成 Windows 默认值
+  （`StartWhenAvailable=false`、`DisallowStartIfOnBatteries=true`、无执行时限），
+  错过 21:00 的那一晚就永久丢弃。改为写任务 XML 后 `schtasks /Create /XML`：
+  错过开机补跑、用电池也跑、30 分钟执行上限
+- `--check` 改为读任务 XML 校验上述设置，设置偏弱时 exit 1 并提示重装（此前只查任务是否存在，
+  装过就一直显示正常）
+- 修掉 `/XML` 路径加引号会被 `cmd /c` 剥坏的问题（改为 cwd=临时目录 + 裸文件名）
+
+**生效方式**：本机跑 `node tools/install-schedule.js --at 21:00` 重装任务；
+云端 `.digest/digest.js` 已随本版 re-vendor。
+
 ## v0.16.0 变更（可移植、自愈、存量收口）
 
 上一轮 review 盘出的四类遗留问题一次修完。设计笔记在 `.scratch/fupan-hardening/`（spec + 7 张工单）。

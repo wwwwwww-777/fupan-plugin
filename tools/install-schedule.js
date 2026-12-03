@@ -80,21 +80,84 @@ function buildCmdScript(opts) {
 
 function cmdScriptPath(opts) { return path.join(opts.dataDir, 'fupan-digest.cmd'); }
 
-/* schtasks 参数（单独成函数：Windows 上的真实命令与测试断言的是同一份） */
-function schtasksArgs(opts) {
-  return [
-    '/Create', '/F',
-    '/SC', 'DAILY',
-    '/ST', String(opts.hour).padStart(2, '0') + ':' + String(opts.minute).padStart(2, '0'),
-    '/TN', TASK_NAME,
-    '/TR', '"' + cmdScriptPath(opts) + '"'
-  ];
+function xmlEscape(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/* Windows 创建命令（单层引号）：/TR 的值已带引号，含空格的其他参数才补引号 */
+/* Windows：任务 XML（纯函数，测试直接断言）。
+   为什么不再用 `schtasks /SC DAILY`：那条路只会落成 Windows 的默认设置——
+   StartWhenAvailable=false（21:00 机器没开，这一晚就永久丢掉，不会开机补跑）、
+   DisallowStartIfOnBatteries=true（拔掉电源就不跑）、且没有执行时限。
+   三条一起把「每天 21:00 发一次」变成「机器开着且插着电的某个时刻」——
+   2026-12-01~12-03 实测：11/27、11/28、12/1 三个晚上根本没跑。
+   这里把需要的 Settings 显式写进 XML（与 tech-intel-agent 的计划任务同一套语义）。 */
+function buildTaskXml(opts, now) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const hhmm = pad(opts.hour) + ':' + pad(opts.minute) + ':00';
+  const d = now instanceof Date ? now : new Date();
+  const boundary = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + hhmm;
+  const host = process.env.COMPUTERNAME || os.hostname();
+  const user = process.env.USERNAME || os.userInfo().username;
+  return [
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '  <RegistrationInfo>',
+    '    <URI>\\' + TASK_NAME + '</URI>',
+    '    <Description>' + xmlEscape('fupan 日报 —— 每天 ' + hhmm.slice(0, 5) + ' 补发未推送的日子（错过开机补跑；用电池也跑）') + '</Description>',
+    '  </RegistrationInfo>',
+    '  <Principals>',
+    '    <Principal id="Author">',
+    '      <UserId>' + xmlEscape(host + '\\' + user) + '</UserId>',
+    '      <LogonType>InteractiveToken</LogonType>',
+    '      <RunLevel>LeastPrivilege</RunLevel>',
+    '    </Principal>',
+    '  </Principals>',
+    '  <Settings>',
+    '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>',
+    '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>',
+    '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>',
+    '    <AllowHardTerminate>true</AllowHardTerminate>',
+    '    <StartWhenAvailable>true</StartWhenAvailable>',
+    '    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>',
+    '    <IdleSettings>',
+    '      <StopOnIdleEnd>false</StopOnIdleEnd>',
+    '      <RestartOnIdle>false</RestartOnIdle>',
+    '    </IdleSettings>',
+    '    <AllowStartOnDemand>true</AllowStartOnDemand>',
+    '    <Enabled>true</Enabled>',
+    '    <Hidden>false</Hidden>',
+    '    <RunOnlyIfIdle>false</RunOnlyIfIdle>',
+    '    <WakeToRun>false</WakeToRun>',
+    '    <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>',
+    '    <Priority>7</Priority>',
+    '  </Settings>',
+    '  <Triggers>',
+    '    <CalendarTrigger>',
+    '      <StartBoundary>' + boundary + '</StartBoundary>',
+    '      <Enabled>true</Enabled>',
+    '      <ScheduleByDay>',
+    '        <DaysInterval>1</DaysInterval>',
+    '      </ScheduleByDay>',
+    '    </CalendarTrigger>',
+    '  </Triggers>',
+    '  <Actions Context="Author">',
+    '    <Exec>',
+    '      <Command>"' + xmlEscape(cmdScriptPath(opts)) + '"</Command>',
+    '    </Exec>',
+    '  </Actions>',
+    '</Task>',
+    ''
+  ].join('\r\n');
+}
+
+/* schtasks 只吃 UTF-16（带 BOM）的 /XML 文件；临时文件放在系统临时目录 */
+function windowsXmlPath() { return path.join(os.tmpdir(), TASK_NAME + '.task.xml'); }
+
+/* Windows 创建命令（单独成函数：真实命令与测试断言的是同一份）。
+   刻意不加引号：经 cmd /c 传一个带引号的 /XML 路径时，cmd 的引号剥离会把路径弄坏，
+   schtasks 报「文件名、目录名或卷标语法不正确」（实测）。改为 cwd=临时目录 + 裸文件名。 */
 function windowsCreateCommand(opts) {
-  const quote = (a) => (/^".*"$/.test(a) ? a : (/\s/.test(a) ? '"' + a + '"' : a));
-  return 'schtasks ' + schtasksArgs(opts).map(quote).join(' ');
+  return 'schtasks /Create /F /TN ' + TASK_NAME + ' /XML ' + path.basename(windowsXmlPath());
 }
 
 /* macOS launchd：StartCalendarInterval 定点触发，日志走文件 */
@@ -151,9 +214,20 @@ function buildCrontab(existing, opts) {
 /* ---------- 平台动作 ---------- */
 function check(opts) {
   if (opts.platform === 'win32') {
-    /* 中文 Windows 的 schtasks 输出是 GBK：先 chcp 65001 再查，避免 detail 变乱码 */
-    const r = spawnSync('cmd', ['/c', 'chcp 65001>nul && schtasks /Query /TN ' + TASK_NAME + ' /FO LIST'], { encoding: 'utf8' });
-    return { platform: 'win32', installed: r.status === 0, detail: (r.stdout || r.stderr || '').trim().split('\n').slice(0, 6).join('\n') };
+    /* 中文 Windows 的 schtasks 输出是 GBK：先 chcp 65001 再查，避免 detail 变乱码。
+       同时读出任务 XML 校验关键设置——装了但设置偏弱（错过就丢、电池不跑）要能报出来，
+       否则「装过了」会一直掩盖「根本没按时跑」。 */
+    const r = spawnSync('cmd', ['/c', 'chcp 65001>nul && schtasks /Query /TN ' + TASK_NAME + ' /XML'], { encoding: 'utf8' });
+    const xml = String(r.stdout || '').replace(/\u0000/g, '');
+    const installed = r.status === 0 && xml.indexOf('<Task') >= 0;
+    const catchUp = /<StartWhenAvailable>true<\/StartWhenAvailable>/.test(xml);
+    const battery = /<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/.test(xml);
+    return {
+      platform: 'win32', installed: installed,
+      settingsOk: installed ? catchUp && battery : false,
+      catchUp: catchUp, runOnBattery: battery,
+      detail: (r.stdout || r.stderr || '').trim().split('\n').slice(0, 6).join('\n')
+    };
   }
   if (opts.platform === 'darwin') {
     return { platform: 'darwin', installed: fs.existsSync(plistPath()), detail: plistPath() };
@@ -166,8 +240,11 @@ function install(opts) {
   if (opts.platform === 'win32') {
     fs.mkdirSync(path.dirname(cmdScriptPath(opts)), { recursive: true });
     fs.writeFileSync(cmdScriptPath(opts), buildCmdScript(opts), 'utf8');
+    const xmlPath = windowsXmlPath();
+    fs.writeFileSync(xmlPath, '\ufeff' + buildTaskXml(opts), 'utf16le');
     const command = windowsCreateCommand(opts);
-    const r = spawnSync('cmd', ['/c', 'chcp 65001>nul && ' + command], { encoding: 'utf8' });
+    const r = spawnSync('cmd', ['/c', 'chcp 65001>nul && ' + command], { encoding: 'utf8', cwd: os.tmpdir() });
+    try { fs.unlinkSync(xmlPath); } catch { /* 临时文件删不掉不影响任务本身 */ }
     return { ok: r.status === 0, wrote: cmdScriptPath(opts), command: command, detail: (r.stdout || r.stderr || '').trim() };
   }
   if (opts.platform === 'darwin') {
@@ -207,7 +284,10 @@ function main() {
   if (opts.check) {
     const st = check(opts);
     console.log(JSON.stringify(st, null, 2));
-    process.exitCode = st.installed ? 0 : 1;
+    if (st.installed && st.settingsOk === false) {
+      console.log('设置偏弱：缺 StartWhenAvailable（错过 21:00 的夜晚会被直接丢弃）或禁了电池启动。重跑安装命令即可修复。');
+    }
+    process.exitCode = st.installed && st.settingsOk !== false ? 0 : 1;
     return;
   }
   if (opts.dryRun) {
@@ -231,4 +311,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { buildCmdScript, buildPlist, buildCrontab, schtasksArgs, windowsCreateCommand, parseArgs, CRON_MARK, TASK_NAME };
+module.exports = { buildCmdScript, buildTaskXml, windowsXmlPath, buildPlist, buildCrontab, windowsCreateCommand, parseArgs, CRON_MARK, TASK_NAME };

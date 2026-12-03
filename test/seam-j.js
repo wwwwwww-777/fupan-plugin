@@ -167,11 +167,21 @@ ok(threw, '非法时间被拒绝（不会装出一个永不触发的任务）');
 
 const cmd = sched.buildCmdScript(opts);
 ok(/--catch-up --catch-up-days 2/.test(cmd) && cmd.indexOf(DIR) >= 0, 'Windows 生成物：.cmd 里带补发参数与数据目录');
-const sa = sched.schtasksArgs(opts);
-ok(sa.indexOf('DAILY') >= 0 && sa.indexOf('21:00') >= 0 && sa.indexOf(sched.TASK_NAME) >= 0, 'schtasks 参数：每日 21:00、任务名固定（重装覆盖同一条）');
+const xml = sched.buildTaskXml(opts, new Date(2026, 11, 3, 10, 0, 0));
+ok(/<StartBoundary>2026-12-03T21:00:00<\/StartBoundary>/.test(xml), 'Windows 任务 XML：每天 21:00 定点触发');
+ok(/<StartWhenAvailable>true<\/StartWhenAvailable>/.test(xml), 'Windows 任务 XML：错过 21:00 后开机补跑（不再永久丢掉这一晚）');
+ok(/<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/.test(xml) && /<StopIfGoingOnBatteries>false<\/StopIfGoingOnBatteries>/.test(xml), 'Windows 任务 XML：用电池也照跑（21:00 常常正是在用电池）');
+ok(/<ExecutionTimeLimit>PT30M<\/ExecutionTimeLimit>/.test(xml), 'Windows 任务 XML：30 分钟执行上限（不留下僵死的 node 进程）');
+ok(xml.indexOf('<' + sched.TASK_NAME) < 0 && xml.indexOf('\\' + sched.TASK_NAME) > 0, 'Windows 任务 XML：任务名固定（重装覆盖同一条）');
+ok(/<Command>"[^"]*fupan-digest\.cmd"<\/Command>/.test(xml), 'Windows 任务 XML：动作跑带补发参数的 .cmd');
 const spaced = sched.parseArgs(['--at', '21:00', '--data-dir', path.join(DIR, 'a b', '.dsh-fupan')]);
-const winCmd = sched.windowsCreateCommand(spaced);
-ok(winCmd.indexOf('/TR "') > 0 && winCmd.indexOf('""') < 0, 'schtasks 创建命令不给 /TR 二次加引号（数据目录含空格时可执行）');
+const xmlSpaced = sched.buildTaskXml(spaced, new Date(2026, 11, 3, 10, 0, 0));
+ok(xmlSpaced.indexOf(path.join(DIR, 'a b', '.dsh-fupan', 'fupan-digest.cmd')) > 0, '数据目录含空格时路径原样进 XML（引号包住 <Command>）');
+const xmlAmp = sched.buildTaskXml(sched.parseArgs(['--at', '21:00', '--data-dir', path.join(DIR, 'a&b', '.dsh-fupan')]));
+ok(xmlAmp.indexOf('a&amp;b') > 0 && xmlAmp.indexOf('a&b') < 0, 'XML 特殊字符被转义（& 不会写坏任务定义）');
+const winCmd = sched.windowsCreateCommand(opts);
+ok(winCmd.indexOf('/XML ') > 0 && winCmd.indexOf('"') < 0, '创建命令走 /XML 且不带引号（/SC DAILY 的默认设置就是病根；cmd 会剥坏引号路径）');
+ok(winCmd.indexOf(path.basename(sched.windowsXmlPath())) > 0, '创建命令读的是临时目录里的同一份 XML');
 
 const plist = sched.buildPlist(opts);
 ok(/<key>Hour<\/key><integer>21<\/integer>/.test(plist) && plist.indexOf('com.fupan.digest') >= 0, 'macOS 生成物：launchd plist 定点 21 点');

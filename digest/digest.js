@@ -82,6 +82,27 @@ function hhmm(iso) {
   return shanghaiHhmm(iso);
 }
 
+/* 云端兜底槽的时间闸门（v0.17）：GitHub 的 schedule 是 best-effort——实测既会迟到
+   3.5~4.5 小时，也会把几个槽攒成一批补跑，落到白天任意时刻（12/1 11:36、12/2 19:37 都发生过）。
+   而发送是「谁先发谁赢」（pushed 账本 + 群内去重）：兜底槽一旦抢在 21:00 之前跑，
+   当天准点的主发就只能被去重跳过，群里收到的是白天某一刻的日报。
+   所以 Actions 的 schedule 事件触发的运行，早于 notBefore（默认北京 21:00）整轮静默退出，
+   把准点让给 cron-job.org 的主发；迟到的槽照常补发，兜底仍然在。
+   本机计划任务没有 GITHUB_EVENT_NAME，不受这条限制（它的口径是「开机就补」）。
+   --force 演练时可绕过闸门。 */
+function cloudScheduleGate(args) {
+  if (args.force === true) return null;
+  if (process.env.GITHUB_EVENT_NAME !== 'schedule') return null;
+  const notBefore = process.env.FUPAN_CLOUD_NOT_BEFORE || '21:00';
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(notBefore));
+  if (!m) return null;
+  /* 'HH:mm' 零填充，直接按字符串比大小就是按时刻比 */
+  const now = shanghaiHhmm(new Date().toISOString());
+  if (!now) return null;
+  const gate = String(m[1]).padStart(2, '0') + ':' + m[2];
+  return now < gate ? { now: now, notBefore: gate } : null;
+}
+
 function excerpt(text, maxLines) {
   if (!text) return [];
   return String(text)
@@ -650,6 +671,12 @@ function catchUpDates(days) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  /* 闸门放在最前面：抢在最前，连数据目录都不读，更不会渲染/联网 */
+  const gate = cloudScheduleGate(args);
+  if (gate) {
+    console.log(JSON.stringify({ ok: true, posted: false, skipped: 'before-primary-window', beijing: gate.now, notBefore: gate.notBefore }));
+    return;
+  }
   const dataDir = args.dataDir || process.env.FUPAN_DATA_DIR || path.join(os.homedir(), '.dsh-fupan');
   loadEnvFile(path.join(dataDir, 'feishu.env'));
   const cfg = {
