@@ -48,7 +48,8 @@ dsh plugin --profile <你的profile> add <克隆到本地的路径>
 
 1. `!!js ctx.get('profileContext').dir`（宿主官方通道，v0.16 起默认）
 2. 环境变量 `DSH_PROFILE_DIR`
-3. 开发机路径兜底（仅前两条都失效的极端情况）
+
+两级都拿不到时，宿主日志会有一行 `[fupan] 无法解析 profile 目录` 警告，MCP 工具缺席但其余插件照常加载——**不内置任何开发机绝对路径**（旧版第三级兜底已删除，它会在换机器后静默赢过前两级）。
 
 两种安装形态：
 
@@ -132,6 +133,7 @@ node tools/setup-cloud-digest.js --check
 - **一份交付一个文件**：`~/.dsh-fupan/reports/<yyyy-mm>/<id>.json`（纯文本 JSON，人可读；tmp+rename 原子写）
 - **损坏隔离**：坏文件移为 `*.corrupt-<时间戳>`（原字节保留），绝不静默覆盖
 - **旧布局兼容**：老日文件 `reports/YYYY-MM-DD.json` 仍可读，写入时惰性拆分，原件移 `reports/_legacy/`
+- **可搬走**：数据目录默认 `~/.dsh-fupan`，用 `FUPAN_DATA_DIR` 指到任意位置即可（MCP server、面板、日报、工具共用同一变量）；迁移 = 复制目录 + 设变量，路径不写进代码
 - **迁移工具**：`node tools/migrate-reports.js --dry-run`（先看数再去掉 `--dry-run`；幂等可回滚）
 
 ## 架构
@@ -213,7 +215,7 @@ CI 在 ubuntu / windows × node 18 / 20 / 22 上跑测试与门禁；node <22.15
 
 - 会话归属依赖宿主在 tools/call 的 `_meta.sessionId`（v0.15.2 起的本地补丁；[上游讨论](https://github.com/deepseek-ai/deepseek-harness/discussions/14716)推进中，未打补丁的宿主上报告归 default 会话）
 - 日报跨日收集窗口为 id 日期 ±1 个月：`occurred_at` 与 id 相差更远的极端改写不进日报
-- dsh 升级会冲掉宿主侧 _meta 补丁，需重跑 `.scratch/patch-mcp-client.js`
+- dsh 升级会冲掉宿主侧 _meta 补丁，需重跑 `node tools/patch-host-mcp-metadata.js`（自动定位 dsh 安装目录，支持 `--check`）
 
 ## 演示素材
 

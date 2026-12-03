@@ -4,8 +4,9 @@
 #    a) ctx.get('profileContext').dir（dsh-base 官方 patch 同款手法，配置求值时
 #       服务已就位）——profile 的 node_modules/fupan-plugin 即安装位置，任意机器
 #       任意 clone 路径可移植；
-#    b) 环境变量 DSH_PROFILE_DIR（工具子进程里有，web 主进程没有，仅作次选）；
-#    c) 开发机路径兜底（本仓开发时 a/b 都失效的极端情况）。
+#    b) 环境变量 DSH_PROFILE_DIR（工具子进程里有，web 主进程没有，仅作次选）。
+#    两级都拿不到时返回空串并在宿主日志留一行警告：不保留任何开发机绝对路径，
+#    否则换机器后它会静默赢过前两级。
 #    Windows 反斜杠统一转正斜杠，node 两边都认。
 # 2) fupan-panel-host — 本包宿主半（lib/host.mjs），在 webServer 上注册
 #    /fupan-panel/* 环回 HTTP API，供浏览器面板轮询。
@@ -17,7 +18,7 @@
         transport: "stdio"
         command: "node"
         args:
-          - !!js "(() => { let d = ''; try { const p = ctx.get('profileContext'); if (p && p.dir) d = String(p.dir); } catch (e) {} if (!d && process.env.DSH_PROFILE_DIR) d = process.env.DSH_PROFILE_DIR; const fwd = function (s) { return s.split(String.fromCharCode(92)).join('/'); }; return d ? fwd(d) + '/node_modules/fupan-plugin/server/mcp-server.js' : 'D:/dsh/fupan-plugin/server/mcp-server.js'; })()"
+          - !!js "(() => { let d = ''; try { const p = ctx.get('profileContext'); if (p && p.dir) d = String(p.dir); } catch (e) {} if (!d && process.env.DSH_PROFILE_DIR) d = process.env.DSH_PROFILE_DIR; if (!d) { try { console.warn('[fupan] 无法解析 profile 目录，MCP 工具不会挂载'); } catch (e) {} return ''; } const fwd = function (s) { return s.split(String.fromCharCode(92)).join('/'); }; return fwd(d) + '/node_modules/fupan-plugin/server/mcp-server.js'; })()"
         failOnStartupError: false
     - id: fupan-panel-host
       name: "fupan-plugin"

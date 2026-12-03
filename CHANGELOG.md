@@ -2,6 +2,17 @@
 
 所有版本变更记录，最新在前。早期版本的逐缝演化叙述保留自原 README。
 
+## 未发布（可移植性）
+
+- `cordis.patch.yml` 删除 `D:/dsh/...` 开发机兜底：profile 目录两级解析都失败时只告警，
+  不再让硬编码路径在换机器后静默赢过 `profileContext`
+- `package.json` 加 `files` 白名单：`npm pack` 从 87 个文件收到 42 个，不再把 `.scratch/`
+  （含宿主补丁脚本）、`test/`、`CONTEXT/AGENTS` 打进 tarball
+- 新增 `tools/patch-host-mcp-metadata.js`：dsh 升级后重打 `_meta.sessionId` 补丁不再依赖
+  写死的 `D:/node_global/...`——自动解析 dsh 安装目录，支持 `--check`
+- README：安装章节去掉第三级兜底；数据目录补 `FUPAN_DATA_DIR` 迁移方式；
+  已知限制改指向新工具
+
 ## v0.17.0 变更（定时可靠性：准点与兜底不再互相踩）
 
 **云端兜底槽的时间闸门**
