@@ -87,6 +87,15 @@ for (const pair of VENDOR) {
 const dV1 = doctor({ dataDir: DIRV });
 const vOk = dV1.checks.find((c) => c.id === 'sync.vendor');
 ok(vOk && vOk.level === 'ok' && new RegExp(VENDOR.length + ' 个文件').test(vOk.detail), 'vendored 一致时 sync.vendor 报 ok（require setup-cloud-digest 无副作用）');
+// 行尾假阳性：云端在 Windows checkout 的 vendored 文件是 CRLF，本地是 LF，
+// 只差行尾不算漂移（以前按原始字符串比，sync.vendor 长期误报"落后本地"）。
+for (const pair of VENDOR) {
+  const p = path.join(DIRV, pair[1]);
+  fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/\r?\n/g, '\r\n'), 'utf8');
+}
+const dVcrlf = doctor({ dataDir: DIRV });
+const vCrlf = dVcrlf.checks.find((c) => c.id === 'sync.vendor');
+ok(vCrlf && vCrlf.level === 'ok', '仅行尾不同（CRLF vs LF）不算漂移（sync.vendor 假阳性已修）');
 fs.appendFileSync(path.join(DIRV, VENDOR[0][1]), String.fromCharCode(10) + '// drift', 'utf8');
 const dV2 = doctor({ dataDir: DIRV });
 const vDrift = dV2.checks.find((c) => c.id === 'sync.vendor');

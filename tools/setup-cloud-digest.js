@@ -34,6 +34,12 @@ const VENDOR = [
   ['server/dates.js', '.digest/server/dates.js'],
 ];
 
+/* 只归一化行尾再比对：云端仓库若在 Windows 上 checkout，文件是 CRLF，本地是 LF，
+   按原始字符串比会把"内容相同、行尾不同"误报成漂移（doctor sync.vendor 假阳性根因）。 */
+function normalizeEol(text) {
+  return String(text).replace(/\r\n?/g, '\n');
+}
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
@@ -91,7 +97,7 @@ function vendor(dataDir, dryRun) {
     const src = path.join(ROOT, pair[0]);
     const dst = path.join(dataDir, pair[1]);
     const body = fs.readFileSync(src, 'utf8');
-    const same = fs.existsSync(dst) && fs.readFileSync(dst, 'utf8') === body;
+    const same = fs.existsSync(dst) && normalizeEol(fs.readFileSync(dst, 'utf8')) === normalizeEol(body);
     if (!same && !dryRun) {
       fs.mkdirSync(path.dirname(dst), { recursive: true });
       fs.writeFileSync(dst, body, 'utf8');
@@ -101,7 +107,7 @@ function vendor(dataDir, dryRun) {
   const wfSrc = path.join(ROOT, 'deploy', 'digest-workflow.yml');
   const wfDst = path.join(dataDir, '.github', 'workflows', 'digest.yml');
   const wfBody = fs.readFileSync(wfSrc, 'utf8');
-  const wfSame = fs.existsSync(wfDst) && fs.readFileSync(wfDst, 'utf8') === wfBody;
+  const wfSame = fs.existsSync(wfDst) && normalizeEol(fs.readFileSync(wfDst, 'utf8')) === normalizeEol(wfBody);
   if (!wfSame && !dryRun) {
     fs.mkdirSync(path.dirname(wfDst), { recursive: true });
     fs.writeFileSync(wfDst, wfBody, 'utf8');
@@ -109,7 +115,7 @@ function vendor(dataDir, dryRun) {
   written.push({ file: '.github/workflows/digest.yml', changed: !wfSame });
 
   const giPath = path.join(dataDir, '.gitignore');
-  const giSame = fs.existsSync(giPath) && fs.readFileSync(giPath, 'utf8') === sync.GITIGNORE;
+  const giSame = fs.existsSync(giPath) && normalizeEol(fs.readFileSync(giPath, 'utf8')) === normalizeEol(sync.GITIGNORE);
   if (!giSame && !dryRun) fs.writeFileSync(giPath, sync.GITIGNORE, 'utf8');
   written.push({ file: '.gitignore', changed: !giSame });
   return written;
@@ -332,4 +338,4 @@ if (require.main === module) {
   main().catch((e) => { console.error('setup-cloud-digest 失败：' + (e && e.message ? e.message : e)); process.exitCode = 1; });
 }
 
-module.exports = { VENDOR: VENDOR };
+module.exports = { VENDOR: VENDOR, normalizeEol: normalizeEol };

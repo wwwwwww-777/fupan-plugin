@@ -154,13 +154,17 @@ function doctor(opts) {
   /* 云端 vendored 代码与本地一致性（v0.16）：workflow 存在 ≠ 云端代码是新的——
      v0.15.0 实际发生过改了 collectDay 忘了 re-vendor，云端在跑旧逻辑，review 才抓到。
      清单从 setup-cloud-digest.js 导入，单一来源。 */
-  const VENDOR = require('./setup-cloud-digest.js').VENDOR;
+  const { VENDOR, normalizeEol } = require('./setup-cloud-digest.js');
   const vendorMissing = [];
   const vendorDrifted = [];
   for (const pair of VENDOR) {
     const dst = path.join(opts.dataDir, pair[1]);
     if (!fs.existsSync(dst)) { vendorMissing.push(pair[1]); continue; }
-    if (fs.readFileSync(dst, 'utf8') !== fs.readFileSync(path.join(__dirname, '..', pair[0]), 'utf8')) vendorDrifted.push(pair[1]);
+    // 行尾归一化后再比：云端在 Windows checkout 会是 CRLF，本地 LF，
+    // 按原始字节比会误报"落后本地"（该假阳性曾让 sync.vendor 长期不可信）。
+    if (normalizeEol(fs.readFileSync(dst, 'utf8')) !== normalizeEol(fs.readFileSync(path.join(__dirname, '..', pair[0]), 'utf8'))) {
+      vendorDrifted.push(pair[1]);
+    }
   }
   add(vendorMissing.length || vendorDrifted.length ? 'warn' : 'ok', 'sync.vendor',
     vendorMissing.length ? ('云端缺 ' + vendorMissing.length + ' 个 vendored 文件（' + vendorMissing.join('、') + '）：跑 node tools/setup-cloud-digest.js 重拷')
