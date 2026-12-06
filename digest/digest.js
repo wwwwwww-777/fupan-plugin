@@ -199,6 +199,16 @@ function renderOverview(reports) {
   if (!live.length && back.length) {
     out.push('> 今天全是回填稿：只有标题和结论，四问内容是空的（回填按纪律不写四问）。');
   }
+  /* v0.18：现场稿的缺口要能看见。只有均分不够——读者要知道"缺的是判断转折还是可带走的一句"，
+     否则每天看到的都是"68 分还行"，不知道去哪改。只计现场稿（回填按纪律本来就不写）。 */
+  if (live.length) {
+    const noPivot = live.filter(function (r) { return !String(r.pivot || '').trim(); }).length;
+    const noInsight = live.filter(function (r) { return !String(r.insight || '').trim(); }).length;
+    const gaps = [];
+    if (noPivot) gaps.push('缺判断转折 ' + noPivot + ' 件');
+    if (noInsight) gaps.push('缺可带走一句 ' + noInsight + ' 件');
+    if (gaps.length) out.push('· 现场稿缺口：' + gaps.join(' · '));
+  }
   const lbCount = new Map();
   for (const r of reports) {
     for (const k of (r.load_bearing || [])) lbCount.set(k, (lbCount.get(k) || 0) + 1);

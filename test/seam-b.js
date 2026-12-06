@@ -122,6 +122,8 @@ async function main() {
   ok(/测试先行：1、2/.test(indexPart) && indexPart.includes('优雅降级：2'), '今日方法列出每个受控标签及其交付编号（单例也列，v0.7 起不再按 ≥2 过滤）');
   ok(!md.includes('方法标签：'), '概览不再重复标签清单');
   ok(md.includes('· 构成：现场 3 件'), '概览分开统计现场/回填（这批 fixture 都是现场稿）');
+  /* v0.18：现场稿缺口要可见——r1/r3 没写 pivot、没写 insight，必须点出来 */
+  ok(md.includes('· 现场稿缺口：缺判断转折 2 件 · 缺可带走一句 2 件'), '概览点出现场稿缺了哪一维（只有均分不够）');
 
   /* 2b. 现场稿与回填稿的质量口径必须分开：混算会把均分抬高（存量实测 81 vs 现场 68） */
   const mixDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-b-mix-'));
