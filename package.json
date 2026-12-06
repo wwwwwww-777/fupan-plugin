@@ -21,7 +21,8 @@
   ],
   "scripts": {
     "test": "node test/seam-a.js && node test/seam-a-list.js && node test/seam-c.js && node test/seam-d.js && node test/seam-e.js && node test/seam-f.js && node test/seam-g.js && node test/seam-h.js && node test/seam-i.js && node test/seam-j.js && node test/seam-b.js",
-    "check": "node tools/check.js"
+    "check": "node tools/check.js",
+    "lint": "eslint ."
   },
   "dsh": {
     "bundle": {
@@ -31,5 +32,8 @@
       "platform": "web",
       "inject": []
     }
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5"
   }
 }

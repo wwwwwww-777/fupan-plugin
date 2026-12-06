@@ -91,7 +91,6 @@ async function main() {
 
 
   // 6. 未推送的日子可见（v0.10）：有交付但没 pushed 账本 → 面板要能显示"我漏了"
-  const pad2 = (n) => String(n).padStart(2, '0');
   const today = new Date();
   /* 与被测代码同口径（北京日期）：UTC runner 上本地日期会差一天 */
   const todayStr = require('../server/dates.js').shanghaiToday();

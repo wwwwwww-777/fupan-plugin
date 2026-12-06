@@ -14,12 +14,11 @@ const vm = require('./view-model');
 const { VERSION, SCHEMA } = require('./version.js');
 
 const DATA_DIR = process.env.FUPAN_DATA_DIR || path.join(os.homedir(), '.dsh-fupan');
-const REPORTS_DIR = path.join(DATA_DIR, 'reports');
 /* v0.8 换底：读写全走 server/storage.js（一份交付一个文件，老日文件只读兼容） */
 const store = require('./storage').open(DATA_DIR);
 /* v0.14：判分、告警、常量都从规则表来（server/rules.js 是唯一实现） */
 const rules = require('./rules.js');
-const { BUDGETS, TITLE_MAX, MAX_TAGS, MAX_PIVOTS, INSIGHT_MAX, EVIDENCE_MAX, qualityScore } = rules;
+const { qualityScore } = rules;
 /* v0.10 数据同步：dataDir 是 git 仓库时，保存后把复盘推到私有仓库（云端日报要用）。
    没配仓库时 scheduleSync 直接返回 no-repo，零开销。 */
 const sync = require('./sync');

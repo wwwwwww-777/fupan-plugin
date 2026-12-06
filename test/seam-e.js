@@ -42,7 +42,7 @@ eval(src);
 assert.ok(captured, 'ModuleLoader.load 未被调用');
 async function flush() { for (let i = 0; i < 10; i++) await Promise.resolve(); await new Promise(function (r) { setTimeout(r, 30); }); for (let i = 0; i < 10; i++) await Promise.resolve(); }
 const fr1 = makeFakeReact();
-const mod1 = captured.factory(function (name) { return fr1.react; });
+const mod1 = captured.factory(function (_name) { return fr1.react; });
 let reg1 = null;
 mod1.apply({ slots: { inject: function (s, fn) { reg1 = fn(); }, register: function (o, C) { return { opts: o, Comp: C }; } } });
 const Comp = reg1.Comp;
@@ -68,7 +68,7 @@ assert.ok(findAll(tree, function (n) { return n.props && n.props.className === '
 assert.strictEqual(findAll(tree, function (n) { return n.props && n.props.className === 'fpn-scope-btn'; })[1].props['data-on'], 'true', '全部按钮应为选中态');
 fetchUrls = [];
 const fr2 = makeFakeReact();
-const mod2 = captured.factory(function (name) { return fr2.react; });
+const mod2 = captured.factory(function (_name) { return fr2.react; });
 let reg2 = null;
 mod2.apply({ slots: { inject: function (s, fn) { reg2 = fn(); }, register: function (o, C) { return { opts: o, Comp: C }; } } });
 let tree2 = fr2.mount(reg2.Comp, { sessionId: null });
@@ -88,7 +88,7 @@ const VM_OLD = { ok: true, count: 1, scope: 'all', view_model: { days: [{ date: 
 global.fetch = function (url) { fetchUrls.push(url); return Promise.resolve({ ok: true, json: function () { return Promise.resolve(VM_OLD); } }); };
 fetchUrls = [];
 const fr3 = makeFakeReact();
-const mod3 = captured.factory(function (name) { return fr3.react; });
+const mod3 = captured.factory(function (_name) { return fr3.react; });
 let reg3 = null;
 mod3.apply({ slots: { inject: function (s, fn) { reg3 = fn(); }, register: function (o, C) { return { opts: o, Comp: C }; } } });
 let tree3 = fr3.mount(reg3.Comp, { sessionId: 'session-abc' });
@@ -101,7 +101,7 @@ assert.ok(textOf(tree3).indexOf('第二句') < 0, '兜底只取首句，不再�
 const VM_MID = { ok: true, count: 1, scope: 'all', view_model: { days: [{ date: '2026-11-26', items: [{ id: 'x3', title: '半旧交付', time: '2026-11-26T12:00:00Z', session: 'session-abc-def-1234567890', load_bearing: ['what'], methodology_tags: [], report: { title: '半旧交付', summary: '作者写的那句结论', stages: { what: '是什么内容。第二句。', why: '为什么内容。' } } }] }] }, labels: { what: '是什么', why: '为什么这样设计', order: ['what', 'why'] } };
 global.fetch = function (url) { fetchUrls.push(url); return Promise.resolve({ ok: true, json: function () { return Promise.resolve(VM_MID); } }); };
 const fr4 = makeFakeReact();
-const mod4 = captured.factory(function (name) { return fr4.react; });
+const mod4 = captured.factory(function (_name) { return fr4.react; });
 let reg4 = null;
 mod4.apply({ slots: { inject: function (s, fn) { reg4 = fn(); }, register: function (o, C) { return { opts: o, Comp: C }; } } });
 let tree4 = fr4.mount(reg4.Comp, { sessionId: 'session-abc' });

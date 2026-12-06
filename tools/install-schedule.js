@@ -172,7 +172,7 @@ function windowsXmlPath() { return path.join(os.tmpdir(), TASK_NAME + '.task.xml
 /* Windows 创建命令（单独成函数：真实命令与测试断言的是同一份）。
    刻意不加引号：经 cmd /c 传一个带引号的 /XML 路径时，cmd 的引号剥离会把路径弄坏，
    schtasks 报「文件名、目录名或卷标语法不正确」（实测）。改为 cwd=临时目录 + 裸文件名。 */
-function windowsCreateCommand(opts) {
+function windowsCreateCommand(_opts) {
   return 'schtasks /Create /F /TN ' + TASK_NAME + ' /XML ' + path.basename(windowsXmlPath());
 }
 
@@ -310,7 +310,7 @@ function main() {
     if (opts.platform === 'win32') {
       console.log('# ' + cmdScriptPath(opts));
       console.log(buildCmdScript(opts));
-      console.log('# schtasks ' + schtasksArgs(opts).join(' '));
+      console.log('# ' + windowsCreateCommand(opts));
     } else if (opts.platform === 'darwin') {
       console.log('# ' + plistPath());
       console.log(buildPlist(opts));
