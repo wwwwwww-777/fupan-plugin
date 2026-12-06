@@ -121,6 +121,33 @@ async function main() {
   const indexPart = md.slice(md.indexOf('▍今日方法'));
   ok(/测试先行：1、2/.test(indexPart) && indexPart.includes('优雅降级：2'), '今日方法列出每个受控标签及其交付编号（单例也列，v0.7 起不再按 ≥2 过滤）');
   ok(!md.includes('方法标签：'), '概览不再重复标签清单');
+  ok(md.includes('· 构成：现场 3 件'), '概览分开统计现场/回填（这批 fixture 都是现场稿）');
+
+  /* 2b. 现场稿与回填稿的质量口径必须分开：混算会把均分抬高（存量实测 81 vs 现场 68） */
+  const mixDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-b-mix-'));
+  fs.mkdirSync(path.join(mixDir, 'reports'), { recursive: true });
+  fs.writeFileSync(path.join(mixDir, 'reports', DATE + '.json'), JSON.stringify({
+    date: DATE,
+    reports: [
+      { id: DATE + '_live', title: '现场稿', created_at: '2026-01-20T10:00:00.000Z', source: 'live', summary: '现场写的一份', quality: { score: 60, issues: [] } },
+      { id: DATE + '_back', title: '回填稿', created_at: '2026-01-20T09:00:00.000Z', source: 'backfill', summary: '事后补写的一份', quality: { score: 90, issues: [] } }
+    ]
+  }, null, 2));
+  const rMix = await runDigest(['--date', DATE, '--data-dir', mixDir, '--dry-run']);
+  const mdMix = rMix.out.slice(0, rMix.out.lastIndexOf('{'));
+  ok(mdMix.includes('· 构成：现场 1 件（均分 60） · 回填 1 件（均分 90）'), '混合日：现场/回填各自的件数与均分分别列出');
+  ok(mdMix.includes('〔回填〕'), '回填稿在明细里带〔回填〕标记（原有行为）');
+
+  const bfDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-seam-b-bf-'));
+  fs.mkdirSync(path.join(bfDir, 'reports'), { recursive: true });
+  fs.writeFileSync(path.join(bfDir, 'reports', DATE + '.json'), JSON.stringify({
+    date: DATE,
+    reports: [{ id: DATE + '_b1', title: '只有回填', created_at: '2026-01-20T10:00:00.000Z', source: 'backfill', summary: '只有标题和结论' }]
+  }, null, 2));
+  const rBf = await runDigest(['--date', DATE, '--data-dir', bfDir, '--dry-run']);
+  const mdBf = rBf.out.slice(0, rBf.out.lastIndexOf('{'));
+  ok(mdBf.includes('现场 0 件 · 回填 1 件'), '全回填日：构成行标出 0 件现场');
+  ok(mdBf.includes('今天全是回填稿'), '全回填日：明确提示四问为空，读的人不会被误导为"有内容"');
   ok(lastJson(r1.out).shape === 'layered' && lastJson(r1.out).chars > 0, '缺省形态是三层，并回报字符数');
   ok(md.includes('甲的一句话') && md.includes('乙的一句话'), '一句话结论进日报正文');
   ok(md.includes('选 A（没选 B）——因为快') && !md.includes('选 C——因为稳'), '关键选择只取每件最承重的一条');

@@ -179,8 +179,26 @@ function renderItem(index, r) {
   return out;
 }
 
+function qualityAvg(list) {
+  const scored = list.filter(function (r) { return r.quality && typeof r.quality.score === 'number'; });
+  if (!scored.length) return null;
+  return Math.round(scored.reduce(function (a, r) { return a + r.quality.score; }, 0) / scored.length);
+}
+
 function renderOverview(reports) {
   const out = ['**▍今日概览**'];
+  /* 现场稿与回填稿的质量口径必须分开：回填按纪律只写标题+结论，规则不扣分，
+     两者混算会把均分抬高（存量 157 份：混合 81，现场仅 68）。 */
+  const live = reports.filter(function (r) { return r.source !== 'backfill'; });
+  const back = reports.filter(function (r) { return r.source === 'backfill'; });
+  const la = qualityAvg(live);
+  const ba = qualityAvg(back);
+  const parts = ['现场 ' + live.length + ' 件' + (la === null ? '' : '（均分 ' + la + '）')];
+  if (back.length) parts.push('回填 ' + back.length + ' 件' + (ba === null ? '' : '（均分 ' + ba + '）'));
+  out.push('· 构成：' + parts.join(' · '));
+  if (!live.length && back.length) {
+    out.push('> 今天全是回填稿：只有标题和结论，四问内容是空的（回填按纪律不写四问）。');
+  }
   const lbCount = new Map();
   for (const r of reports) {
     for (const k of (r.load_bearing || [])) lbCount.set(k, (lbCount.get(k) || 0) + 1);
