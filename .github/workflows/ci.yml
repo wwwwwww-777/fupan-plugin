@@ -23,3 +23,5 @@ jobs:
         run: npm test
       - name: 静态门禁（npm run check）
         run: npm run check
+      - name: 静态门禁（eslint，只挡真错）
+        run: npm ci --no-audit --no-fund && npm run lint
