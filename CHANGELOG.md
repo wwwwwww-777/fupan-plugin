@@ -12,6 +12,8 @@
   写死的 `D:/node_global/...`——自动解析 dsh 安装目录，支持 `--check`
 - README：安装章节去掉第三级兜底；数据目录补 `FUPAN_DATA_DIR` 迁移方式；
   已知限制改指向新工具
+- `tools/doctor.js` / `tools/setup-cloud-digest.js`：vendored 一致性比对先归一化行尾
+  （CRLF/LF）再比内容，不再把 Windows checkout 的换行差异误报成"云端在跑旧代码"
 
 ## v0.17.0 变更（定时可靠性：准点与兜底不再互相踩）
 

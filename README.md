@@ -142,7 +142,7 @@ node tools/setup-cloud-digest.js --check
 |---|---|---|
 | A 模型工具面·写 | MCP `save_report`（校验 + 预算告警 + 幂等 + `id` 覆写 + 损坏隔离 + 回填 + 会话锁 + evidence 凭据） | seam-a · 101 断言 |
 | A2 模型工具面·读 | MCP `list_reports`（区间/会话过滤 + 告警，默认上限 500） | seam-a-list · 10 断言 |
-| B 日报出口 | 零依赖 CLI 三层形态 + 飞书双通道（已推送标记 + 分片 + 补发 + 群内去重） | seam-b · 63 断言 |
+| B 日报出口 | 零依赖 CLI 三层形态 + 飞书双通道（已推送标记 + 分片 + 补发 + 群内去重 + 现场/回填分开统计） | seam-b · 74 断言 |
 | C 视图模型 | 纯函数 `buildViewModel`（面板与工具共用，永不漂移） | seam-c · 31 断言 |
 | D 面板宿主 API | 环回 HTTP（同源 Origin 校验 + pending 提示 + 一键补发） | seam-d · 18 断言 |
 | E 浏览器半 | `--dsw-*` 主题 token 滑出面板（本对话/全部切换，回看 365 天） | seam-e · 15 断言 |
@@ -150,7 +150,7 @@ node tools/setup-cloud-digest.js --check
 | G 存储层 | `server/storage.js`（每交付一文件 + months 窗口查询 + 老文件兼容） | seam-g · 23 断言 |
 | H 数据同步 | `server/sync.js`（debounce 推送 + 自动退避重试 + non-fast-forward 自动 rebase） | seam-h · 37 断言 |
 | I 健壮性 | 畸形 JSON 回 `-32700`、未知参数告警带版本、`/health` 自检、截断显式 | seam-i · 21 断言 |
-| J 运维工具 | doctor 19 项体检 + check 静态门禁 + 跨平台定时任务 + 云端 setup | seam-j · 61 断言 |
+| J 运维工具 | doctor 19 项体检 + check 静态门禁 + 跨平台定时任务 + 云端 setup | seam-j · 73 断言 |
 
 四问中文标签表只存在于 `server/view-model.js` 一处，随每个 `/reports` 响应下发给浏览器。gbrain 双写为模型侧约定（可用则顺手 capture，缺席静默跳过，零硬耦合）。
 
@@ -192,7 +192,7 @@ node tools/backfill-reports.js manifest.json   # --dry-run 先看
 ## 测试与 CI
 
 ```bash
-npm test        # 12 条缝 400 断言（真实子进程 + 真实 stub HTTP，非内存 mock）
+npm test        # 11 条缝 423 断言（真实子进程 + 真实 stub HTTP，非内存 mock）
 npm run check   # 静态门禁：全部 .js/.mjs 逐个 node --check + 真加载 host.mjs
 ```
 
