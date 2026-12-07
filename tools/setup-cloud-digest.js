@@ -145,14 +145,35 @@ function commitAll(dataDir, message) {
   return { committed: c.code === 0, error: c.code === 0 ? undefined : c.err };
 }
 
-function push(dataDir, token, repo) {
+/* push 被非快进拒绝的识别：云端 workflow 每天也往同一分支回写 pushed 账本，
+ * 本地晚于它就必然分叉。server/sync.js 早已有 pull --rebase 重推；这个安装脚本
+ * 以前是裸 push，2026-12 实测就因此把数据仓推成分叉的两个 HEAD。 */
+function isNonFastForward(error) {
+  return /non-fast-forward|\[rejected\]|fetch first|failed to push some refs/i.test(String(error || ''));
+}
+
+function push(dataDir, token, repo, opts) {
+  opts = opts || {};
   const basic = Buffer.from('x-access-token:' + token).toString('base64');
-  const url = 'https://github.com/' + repo + '.git';
-  const r = spawnSync('git', [
+  const url = opts.url || ('https://github.com/' + repo + '.git');
+  const run = (args) => spawnSync('git', [
     '-C', dataDir, '-c', 'http.extraheader=Authorization: Basic ' + basic,
-    'push', '-q', url, 'HEAD:main',
-  ], { encoding: 'utf8', timeout: 60000, env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0' }) });
-  return { ok: r.status === 0, error: r.status === 0 ? undefined : String(r.stderr || r.stdout || '').trim().slice(0, 400) };
+  ].concat(args), { encoding: 'utf8', timeout: 60000, env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0' }) });
+  let r = run(['push', '-q', url, 'HEAD:main']);
+  let error = r.status === 0 ? undefined : String(r.stderr || r.stdout || '').trim().slice(0, 400);
+  if (error !== undefined && isNonFastForward(error)) {
+    const pull = run([
+      '-c', 'user.name=fupan', '-c', 'user.email=fupan@localhost',
+      'pull', '--rebase', '-q', url, 'main',
+    ]);
+    if (pull.status === 0) {
+      r = run(['push', '-q', url, 'HEAD:main']);
+      error = r.status === 0 ? undefined : String(r.stderr || r.stdout || '').trim().slice(0, 400);
+    } else {
+      error = 'push 被拒后 pull --rebase 失败：' + String(pull.stderr || pull.stdout || '').trim().slice(0, 300);
+    }
+  }
+  return { ok: r.status === 0, error: error };
 }
 
 /* 写 Actions 变量（不是 secrets）：secrets 需要 libsodium 密封盒加密，变量不需要，
@@ -338,4 +359,4 @@ if (require.main === module) {
   main().catch((e) => { console.error('setup-cloud-digest 失败：' + (e && e.message ? e.message : e)); process.exitCode = 1; });
 }
 
-module.exports = { VENDOR: VENDOR, normalizeEol: normalizeEol };
+module.exports = { VENDOR: VENDOR, normalizeEol: normalizeEol, isNonFastForward: isNonFastForward, push: push };

@@ -150,7 +150,7 @@ node tools/setup-cloud-digest.js --check
 | G 存储层 | `server/storage.js`（每交付一文件 + months 窗口查询 + 老文件兼容） | seam-g · 23 断言 |
 | H 数据同步 | `server/sync.js`（debounce 推送 + 自动退避重试 + non-fast-forward 自动 rebase） | seam-h · 37 断言 |
 | I 健壮性 | 畸形 JSON 回 `-32700`、未知参数告警带版本、`/health` 自检、截断显式 | seam-i · 21 断言 |
-| J 运维工具 | doctor 19 项体检 + check 静态门禁 + 跨平台定时任务 + 云端 setup | seam-j · 73 断言 |
+| J 运维工具 | doctor 19 项体检 + check 静态门禁 + 跨平台定时任务 + 云端 setup（push 被拒自动 rebase 重推） | seam-j · 79 断言 |
 
 四问中文标签表只存在于 `server/view-model.js` 一处，随每个 `/reports` 响应下发给浏览器。gbrain 双写为模型侧约定（可用则顺手 capture，缺席静默跳过，零硬耦合）。
 

@@ -2,7 +2,12 @@
 
 所有版本变更记录，最新在前。早期版本的逐缝演化叙述保留自原 README。
 
-## 未发布（可移植性）
+## 未发布（可移植性 + 云端同步加固）
+
+- `tools/setup-cloud-digest.js` 的 `--push` 被非快进拒绝时自动 `pull --rebase` 后重推
+  （与 `server/sync.js` 同策略）：云端 workflow 每天也回写 pushed 账本，手动 setup
+  以前是裸 push，会把自己推成分叉的 HEAD（2026-12 实测数据仓出现过 84dd118 与
+  b093180 分叉）。新增 `isNonFastForward` 识别与本地裸仓集成测试（seam-j）。
 
 - `cordis.patch.yml` 删除 `D:/dsh/...` 开发机兜底：profile 目录两级解析都失败时只告警，
   不再让硬编码路径在换机器后静默赢过 `profileContext`

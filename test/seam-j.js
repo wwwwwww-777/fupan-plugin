@@ -207,4 +207,34 @@ const cron2 = sched.buildCrontab(cron1, opts);
 ok((cron2.match(/fupan-digest/g) || []).length === 1, '重复安装幂等：crontab 里只有一条 fupan-digest');
 ok(cron2.split('\n').filter((l) => /\d+ 21 \* \* \*/.test(l)).length === 1, '重复安装不会出现两条 21:00 任务');
 
+/* ---- 四、云端同步：push 被非快进拒绝要 pull --rebase 再推（v0.17） ---- */
+const setup = require('../tools/setup-cloud-digest.js');
+ok(typeof setup.push === 'function' && typeof setup.isNonFastForward === 'function', 'setup-cloud-digest 导出 push / isNonFastForward 供测试');
+ok(setup.isNonFastForward('! [rejected] main -> main (non-fast-forward)'), '识别 non-fast-forward 拒绝');
+ok(setup.isNonFastForward('error: failed to push some refs to https://github.com/x/y.git'), '识别 failed to push some refs');
+ok(!setup.isNonFastForward('fatal: Authentication failed for https://github.com/x/y.git'), '鉴权失败不误判成非快进');
+
+function sh(cwd, args) {
+  const r = require('child_process').spawnSync('git', ['-C', cwd].concat(args), { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('git ' + args.join(' ') + ' 失败: ' + (r.stderr || r.stdout));
+  return r;
+}
+const gitTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fupan-push-'));
+const bare = path.join(gitTmp, 'remote.git');
+sh(gitTmp, ['init', '-q', '--bare', bare]);
+const repoA = path.join(gitTmp, 'a');
+sh(gitTmp, ['clone', '-q', bare, repoA]);
+sh(repoA, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'A 的提交']);
+sh(repoA, ['push', '-q', bare, 'HEAD:main']);
+const repoB = path.join(gitTmp, 'b');
+sh(gitTmp, ['clone', '-q', bare, repoB]);
+sh(repoB, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'B 本地提交']);
+/* A 再推一次 → 远端领先 B，B 的 push 必然被非快进拒绝 */
+sh(repoA, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'A 的第二个提交']);
+sh(repoA, ['push', '-q', bare, 'HEAD:main']);
+const diverged = setup.push(repoB, 'dummy-token', 'owner/repo', { url: bare });
+ok(diverged.ok, '分叉时 push 自动 pull --rebase 后重推成功');
+const log = sh(bare, ['log', '--format=%s', 'main']).stdout;
+ok(log.indexOf('B 本地提交') >= 0 && log.indexOf('A 的第二个提交') >= 0, 'rebase 后两边提交都在远端（没有覆盖对方）');
+
 console.log('SEAM J: ' + pass + ' PASS');
