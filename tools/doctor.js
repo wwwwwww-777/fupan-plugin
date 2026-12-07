@@ -102,6 +102,25 @@ function doctor(opts) {
   } catch { /* 目录读不了已在上层报 */ }
   add(junk.length ? 'warn' : 'ok', 'data.junk', junk.length ? '残留锁/临时文件 ' + junk.length + ' 个：' + junk.slice(0, 3).join('、') : '没有残留锁/临时文件');
 
+  /* 4b. 交付对账状态：doctor 不重扫 183 场会话（太慢），只读每日对账写下的状态文件。
+     没有状态文件说明还没跑过，不误报 pending。 */
+  let coverageState = null;
+  try { coverageState = JSON.parse(fs.readFileSync(path.join(opts.dataDir, 'coverage-last.json'), 'utf8')); } catch { /* 没跑过 */ }
+  if (!coverageState || !coverageState.counts) {
+    add('info', 'capture.pending', '还没跑过交付对账（node tools/reconcile-coverage.js --dry-run）');
+    add('info', 'capture.undecodable', '还没有对账状态');
+  } else {
+    const cp = coverageState.counts.pending || 0;
+    const oldest = (coverageState.pending || []).map((p) => p.day).sort()[0] || '';
+    add(cp > 0 ? 'warn' : 'ok', 'capture.pending', cp > 0
+      ? cp + ' 处交付迹象未归档' + (oldest ? '（最早 ' + oldest + '）' : '') + '；回复「补录 <日期>」或忽略（14 天过期）'
+      : '没有未归档的交付迹象');
+    const cu = coverageState.counts.undecodable || 0;
+    add(cu > 0 ? 'warn' : 'ok', 'capture.undecodable', cu > 0
+      ? cu + ' 场会话/决策读不出来，对账时已跳过（不会误判为漏归档）'
+      : '会话与决策文件都能读');
+  }
+
   /* 5. 错误日志 */
   const errLog = path.join(opts.dataDir, 'errors.log');
   if (fs.existsSync(errLog)) {

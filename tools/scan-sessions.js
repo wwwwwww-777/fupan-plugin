@@ -190,4 +190,7 @@ function main() {
   }
 }
 if (require.main === module) main();
-else module.exports = { countZstdFrames: countZstdFrames, decodeSessionFile: decodeSessionFile, verdictOf: verdictOf };
+else module.exports = {
+  countZstdFrames: countZstdFrames, decodeSessionFile: decodeSessionFile, verdictOf: verdictOf,
+  scanSessionDir: scanSessionDir, defaultSessionsDir: defaultSessionsDir
+};

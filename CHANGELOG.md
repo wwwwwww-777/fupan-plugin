@@ -12,6 +12,14 @@
   新增 `saveOks` 字段；嵌套的 write/edit/ops_bash 也计入工具与文件写入，不再只看到 run_code 壳
 - Tier A 只认 git commit：真实数据里文件写入几乎每个干活的会话都有（12-03 一天 13 个会话），
   拿它当硬信号会让提醒天天出现；commit 才是不可逆的交付锚点。12-06 主会话按日桶判为 A
+- 新增 `server/coverage.js`：把活动桶与报告/跳过决策对账（covered → skipped → 过期 → pending）；
+  子会话并回父桶取信号最大值；±1 天容差只留给「没有 occurred_at 且 created_at 在凌晨 3 点前」
+  的午夜缝——否则 12-07 的报告会把 12-06 的 20 次 commit 吞掉
+- 新增 `tools/reconcile-coverage.js`：只读对账 CLI，pending 时退出码 2、全清 0；
+  `--json` 输出稳定形状，`--dry-run` 不写 decisions/marker。真实数据（183 场会话）核对出
+  12-06 主会话 A + 软创 B，12-07 主会话由当天报告 covered
+- doctor 增到 21 项：`capture.pending` / `capture.undecodable` 只读 `coverage-last.json`，
+  不重扫会话；没跑过对账时是 info，不误报
 
 - `tools/setup-cloud-digest.js` 的 `--push` 被非快进拒绝时自动 `pull --rebase` 后重推
   （与 `server/sync.js` 同策略）：云端 workflow 每天也回写 pushed 账本，手动 setup

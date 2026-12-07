@@ -28,7 +28,7 @@ AI 使用者的普遍痛点：**结果留下了，过程蒸发了**。哪里报�
 | 飞书日报 | 三层形态（概览 / 每件一行 / 关键选择），零 LLM 调用，纯模板聚类 |
 | 质量分 | 八维 100 分（pivot 25 / insight 20 / 凭据 15 / 结构 10 / 结论 10 / why 10 / 预算 5 / 反套话 5），带规则代数戳 |
 | 数据同步 | 保存后自动推私有 Git 仓库；失败自动退避重试（30s→2m→10m→每小时封顶） |
-| 运维体检 | `tools/doctor.js` 19 项检查（含云端 vendored 代码一致性），硬问题退出码 1 |
+| 运维体检 | `tools/doctor.js` 21 项检查（含云端 vendored 代码一致性、对账 pending），硬问题退出码 1 |
 | 兜底扫描 | 会话日志判定漏网交付，统一导入路径回填 |
 
 ## 环境要求
@@ -150,9 +150,12 @@ node tools/setup-cloud-digest.js --check
 | G 存储层 | `server/storage.js`（每交付一文件 + months 窗口查询 + 老文件兼容） | seam-g · 23 断言 |
 | H 数据同步 | `server/sync.js`（debounce 推送 + 自动退避重试 + non-fast-forward 自动 rebase） | seam-h · 37 断言 |
 | I 健壮性 | 畸形 JSON 回 `-32700`、未知参数告警带版本、`/health` 自检、截断显式 | seam-i · 21 断言 |
-| J 运维工具 | doctor 19 项体检 + check 静态门禁 + 跨平台定时任务 + 云端 setup（push 被拒自动 rebase 重推） | seam-j · 79 断言 |
+| J 运维工具 | doctor 21 项体检 + check 静态门禁 + 跨平台定时任务 + 云端 setup（push 被拒自动 rebase 重推） | seam-j · 79 断言 |
 | K 活动分桶 | `lib/session-activity.js`（按事件时间分北京日、Tier A/B 候选、跨午夜切桶） | seam-k · 15 断言 |
 | L 保存计数 | 扫描器数 `ptc-dispatch` 里的 save_report，并用结果 `{"ok":true}` 判成功 | seam-l · 5 断言 |
+| M 候选边界 | Tier A 只认 commit；Tier B 三个阈值；子会话并回父桶取最大值 | seam-m · 13 断言 |
+| N 覆盖判定 | 同日/午夜缝/跨两天/跳过/过期/回填按 date/子会话覆盖 | seam-n · 11 断言 |
+| P 对账 CLI | `tools/reconcile-coverage.js`：pending exit 2、covered exit 0、dry-run 不写盘、doctor 读状态 | seam-p · 11 断言 |
 
 四问中文标签表只存在于 `server/view-model.js` 一处，随每个 `/reports` 响应下发给浏览器。gbrain 双写为模型侧约定（可用则顺手 capture，缺席静默跳过，零硬耦合）。
 
@@ -194,7 +197,7 @@ node tools/backfill-reports.js manifest.json   # --dry-run 先看
 ## 测试与 CI
 
 ```bash
-npm test        # 13 条缝 449 断言（真实子进程 + 真实 stub HTTP，非内存 mock）
+npm test        # 16 条缝 484 断言（真实子进程 + 真实 stub HTTP，非内存 mock）
 npm run check   # 静态门禁：全部 .js/.mjs 逐个 node --check + 真加载 host.mjs
 ```
 

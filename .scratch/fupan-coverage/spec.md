@@ -91,7 +91,7 @@ quiet ──(有信号)──► candidate ──(有报告)──► covered
 
 ### 报告如何算覆盖
 
-`report.session === session`，且报告的日期（`occurred_at` → `date` → `created_at` 依次回退，北京日）在 `[day-1, day+1]` 内。±1 天是为了容忍「23:50 交付、00:10 落盘」的午夜缝；代价是相邻日的误覆盖，可接受并写进文档。**回填必须传 `occurred_at`，否则按写入日算。**
+`report.session === session`，且报告日期（`occurred_at` → `date` → `created_at` 依次回退，北京日）**同日**算覆盖。±1 天只用于「23:50 交付、00:10 落盘」的午夜缝：必须没有 `occurred_at`，且 `created_at` 的北京时刻在凌晨 3 点前；报告晚一天但 `occurred_at` 在白天不算。否则 12-07 的报告会把 12-06 的真实漏网吞掉（实测主会话 12-06 有 20 次 commit）。**回填必须传 `occurred_at`，否则按写入日算。**
 
 ## 活动提取
 
@@ -187,13 +187,13 @@ Tier B 在 D-1 有报告时不提醒（避免每天 3 条「看项目」的噪�
 
 ## 接口
 
-- `lib/session-activity.js`：`parseSession(text)`、`bucketByDay(events)`、`rollup(children, parents)`、`classify(bucket, cfg)`。
-- `server/coverage.js`：`buildCoverage({buckets, reports, decisions, now, cfg})` → `{pending, covered, skipped, expired, undecodable}`。
+- `lib/session-activity.js`：`scanText(text)` → `{totals, days, meta}`、`classifyBucket(bucket, meta, cfg)`（阶段 0 实现）。
+- `server/coverage.js`：`rollupBuckets(buckets, cfg)`、`buildCoverage({buckets, reports, decisions, undecodable, now, sinceDay, cfg})` → `{pending, covered, skipped, expired, undecodable}`、`loadDecisions(dataDir)`、`decisionPath(dataDir, session, day)`。
 - `tools/reconcile-coverage.js`：`--sessions-dir`、`--data-dir`、`--since 14d`、`--json`、`--notify`、`--dry-run`；有 pending 时退出码 2（供调度器判断）。
 - `tools/scan-sessions.js`：改用 lib；修 `fupanSaves`；输出增 `days[]`（每桶信号），保留旧字段兼容。
 - MCP 新工具：`list_pending({days=14})`、`record_skip({session, day, reason})`。工具描述里写明「仅在用户明确说跳过时调用」。
 - `tools/daily-coverage.js`：调度入口（对账 + 提醒），与 digest 分开，云端不跑；`install-schedule` 增加这一条，doctor 检查它存在且最近运行。
-- doctor：新增 `capture.pending`（数量 + 最老日期）与 `capture.undecodable`，只报 warn。
+- doctor：新增 `capture.pending`（数量 + 最老日期）与 `capture.undecodable`，只报 warn；**只读 `coverage-last.json`，不重扫会话**（183 场太慢）。状态文件由阶段 3 的每日对账写入；没跑过时两项都是 info。
 
 ## 补录流程（复用既有路径）
 
@@ -253,7 +253,10 @@ seams 编号续在现有 11 条之后：
 | 1 | `server/coverage` + `reconcile-coverage` CLI + doctor + seam-m/n/p | 1d | 低，不改写路径 |
 | 2 | `decisions` 存储 + `record_skip` / `list_pending` + seam-o/r | 0.5d | 中，新增 MCP 工具与数据目录 |
 | 3 | `daily-coverage` + 调度 + 飞书提醒 + seam-q | 0.5d | 中，会真的发消息（先 --dry-run 一周） |
+
 | 4 | 面板「待归档」视图 / 会话内提醒（若 DSH 有会话结束钩子） | 待评估 | 高，跨宿主 |
+
+进度：阶段 0 已提交（709b800），阶段 1 已实现（coverage.js + reconcile-coverage.js + doctor 21 项 + seam-m/n/p），阶段 2 未开始。
 
 阶段 0～2 全部只读或只增，不影响现有日报；阶段 3 默认 `--dry-run` 观察一周再开真发（21:00 批次里只写日志和 marker，不发飞书）。
 
