@@ -4,6 +4,11 @@
 
 ## 未发布（可移植性 + 云端同步加固 + 交付对账）
 
+- Windows 本机定时任务不再直接执行 `.cmd`：Task Scheduler 的 InteractiveToken 会给
+  控制台程序分配可见窗口，`<Hidden>` 只隐藏任务条目、不隐藏窗口。`install-schedule` 现在生成
+  `fupan-digest.vbs`，由 GUI 子系统 `wscript.exe` 用 `Run(..., 0, True)` 隐藏启动 `.cmd`，
+  原样返回退出码；`--check` 会检测动作是否仍是 `.cmd`。重新运行安装命令生效
+
 - 新增 `server/session-source.js` + `server/scan-cache.js`（ADR 0009）：会话目录解析收敛到
   单一出口；扫描缓存带版本、损坏可重建、无变化不写盘。真实数据热缓存 65ms / 冷扫描 14.7s，
   `list_pending` 首次 1.65s、第二次 109ms；新增 seam-s 26 断言

@@ -186,10 +186,14 @@ ok(/<StartBoundary>2026-12-03T22:00:00<\/StartBoundary>/.test(xml), 'Windows 任
 const retryNextDay = sched.buildTaskXml(sched.parseArgs(['--at', '23:30', '--data-dir', DIR]), new Date(2026, 11, 3, 10, 0, 0));
 ok(/<StartBoundary>2026-12-04T00:30:00<\/StartBoundary>/.test(retryNextDay), '重试槽跨零点时日期正确进位（23:30 → 次日 00:30）');
 ok(xml.indexOf('<' + sched.TASK_NAME) < 0 && xml.indexOf('\\' + sched.TASK_NAME) > 0, 'Windows 任务 XML：任务名固定（重装覆盖同一条）');
-ok(/<Command>"[^"]*fupan-digest\.cmd"<\/Command>/.test(xml), 'Windows 任务 XML：动作跑带补发参数的 .cmd');
+ok(/<Command>"[^"]*wscript\.exe"<\/Command>/.test(xml), 'Windows 任务 XML：用 GUI 宿主 wscript，避免弹出控制台');
+ok(/<Arguments>[^<]*fupan-digest\.vbs[^<]*<\/Arguments>/.test(xml), 'Windows 任务 XML：wscript 参数指向隐藏启动的 .vbs');
+const vbs = sched.buildVbsScript(opts);
+ok(vbs.indexOf('sh.Run(Chr(34) & "' + path.join(DIR, 'fupan-digest.cmd') + '" & Chr(34), 0, True)') >= 0, 'VBS：隐藏窗口（0）启动 .cmd 并等待');
+ok(vbs.indexOf('WScript.Quit code') >= 0, 'VBS：把 .cmd 退出码原样返回给计划任务');
 const spaced = sched.parseArgs(['--at', '21:00', '--data-dir', path.join(DIR, 'a b', '.dsh-fupan')]);
 const xmlSpaced = sched.buildTaskXml(spaced, new Date(2026, 11, 3, 10, 0, 0));
-ok(xmlSpaced.indexOf(path.join(DIR, 'a b', '.dsh-fupan', 'fupan-digest.cmd')) > 0, '数据目录含空格时路径原样进 XML（引号包住 <Command>）');
+ok(xmlSpaced.indexOf(path.join(DIR, 'a b', '.dsh-fupan', 'fupan-digest.vbs')) > 0, '数据目录含空格时路径原样进 XML（引号包住 <Arguments>）');
 const xmlAmp = sched.buildTaskXml(sched.parseArgs(['--at', '21:00', '--data-dir', path.join(DIR, 'a&b', '.dsh-fupan')]));
 ok(xmlAmp.indexOf('a&amp;b') > 0 && xmlAmp.indexOf('a&b') < 0, 'XML 特殊字符被转义（& 不会写坏任务定义）');
 const winCmd = sched.windowsCreateCommand(opts);

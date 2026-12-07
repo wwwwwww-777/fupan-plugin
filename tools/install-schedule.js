@@ -3,9 +3,10 @@
  * install-schedule.js — 跨平台安装「本机每日补发」定时任务（v0.14）。
  *
  * 为什么重写：v0.10 的安装器是 PowerShell + conhost.exe --headless 拉起的，
- * 只对 Windows 有效，而且 conhost --headless 是个没人维护的 hack。这里改成
+ * 只对 Windows 有效，而且 conhost --headless 是个没人维护的 hack；直接让 Task
+ * Scheduler 跑 .cmd 又会因 InteractiveToken + 控制台子系统弹出命令窗口。这里改成
  * 「生成一个平台原生的调度器条目」：
- *   Windows → schtasks（/SC DAILY），命令落在一个 .cmd 里
+ *   Windows → schtasks XML → wscript 隐藏宿主 → .cmd（不弹控制台）
  *   macOS   → ~/Library/LaunchAgents/com.fupan.digest.plist（launchd）
  *   Linux   → crontab 一行（带标记注释，幂等替换）
  *
@@ -95,6 +96,27 @@ function buildCmdScript(opts) {
 
 function cmdScriptPath(opts) { return path.join(opts.dataDir, 'fupan-digest.cmd'); }
 
+/* Windows 任务不能直接跑 .cmd：Task Scheduler 的 InteractiveToken + 控制台子系统
+   会给它分配一个可见的命令窗口。wscript 是 GUI 宿主，Run(..., 0, True) 以隐藏
+   窗口启动 .cmd 并等待退出码；任务 XML 只指向 .vbs。 */
+function vbsScriptPath(opts) { return path.join(opts.dataDir, 'fupan-digest.vbs'); }
+
+function buildVbsScript(opts) {
+  const cmd = cmdScriptPath(opts);
+  return [
+    "' fupan-digest — 由 tools/install-schedule.js 生成，重装会覆盖",
+    "' 用隐藏窗口启动 .cmd，避免 21:00 任务弹出控制台；并原样返回退出码。",
+    'Set sh = CreateObject("WScript.Shell")',
+    'code = sh.Run(Chr(34) & "' + cmd + '" & Chr(34), 0, True)',
+    'WScript.Quit code',
+    ''
+  ].join('\r\n');
+}
+
+function wscriptPath() {
+  return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
+}
+
 function xmlEscape(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -173,7 +195,8 @@ function buildTaskXml(opts, now) {
     '  </Triggers>',
     '  <Actions Context="Author">',
     '    <Exec>',
-    '      <Command>"' + xmlEscape(cmdScriptPath(opts)) + '"</Command>',
+    '      <Command>"' + xmlEscape(wscriptPath()) + '"</Command>',
+    '      <Arguments>//B //NoLogo "' + xmlEscape(vbsScriptPath(opts)) + '"</Arguments>',
     '    </Exec>',
     '  </Actions>',
     '</Task>',
@@ -253,10 +276,12 @@ function check(opts) {
     const installed = r.status === 0 && xml.indexOf('<Task') >= 0;
     const catchUp = /<StartWhenAvailable>true<\/StartWhenAvailable>/.test(xml);
     const battery = /<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/.test(xml);
+    // 动作必须是 wscript + .vbs；直接跑 .cmd 会在 21:00 弹出控制台窗口。
+    const windowless = /wscript\.exe/i.test(xml) && /\.vbs/i.test(xml);
     return {
       platform: 'win32', installed: installed,
-      settingsOk: installed ? catchUp && battery : false,
-      catchUp: catchUp, runOnBattery: battery,
+      settingsOk: installed ? catchUp && battery && windowless : false,
+      catchUp: catchUp, runOnBattery: battery, windowless: windowless,
       detail: (r.stdout || r.stderr || '').trim().split('\n').slice(0, 6).join('\n')
     };
   }
@@ -271,6 +296,8 @@ function install(opts) {
   if (opts.platform === 'win32') {
     fs.mkdirSync(path.dirname(cmdScriptPath(opts)), { recursive: true });
     fs.writeFileSync(cmdScriptPath(opts), buildCmdScript(opts), 'utf8');
+    // VBS 用 UTF-16LE BOM：数据目录可能含中文，WSH 默认按 ANSI 读会乱码。
+    fs.writeFileSync(vbsScriptPath(opts), '\ufeff' + buildVbsScript(opts), 'utf16le');
     const xmlPath = windowsXmlPath();
     fs.writeFileSync(xmlPath, '\ufeff' + buildTaskXml(opts), 'utf16le');
     const command = windowsCreateCommand(opts);
@@ -296,6 +323,7 @@ function remove(opts) {
   if (opts.platform === 'win32') {
     const r = spawnSync('schtasks', ['/Delete', '/F', '/TN', TASK_NAME], { encoding: 'utf8' });
     try { fs.unlinkSync(cmdScriptPath(opts)); } catch { /* 没有就算了 */ }
+    try { fs.unlinkSync(vbsScriptPath(opts)); } catch { /* 没有就算了 */ }
     return { ok: r.status === 0, detail: (r.stdout || r.stderr || '').trim() };
   }
   if (opts.platform === 'darwin') {
@@ -316,7 +344,7 @@ function main() {
     const st = check(opts);
     console.log(JSON.stringify(st, null, 2));
     if (st.installed && st.settingsOk === false) {
-      console.log('设置偏弱：缺 StartWhenAvailable（错过 21:00 的夜晚会被直接丢弃）或禁了电池启动。重跑安装命令即可修复。');
+      console.log('设置偏弱：缺 StartWhenAvailable（错过 21:00 的夜晚会被直接丢弃）、禁了电池启动，或动作仍是 .cmd（会弹出命令窗口）。重跑安装命令即可修复。');
     }
     process.exitCode = st.installed && st.settingsOk !== false ? 0 : 1;
     return;
@@ -325,6 +353,8 @@ function main() {
     if (opts.platform === 'win32') {
       console.log('# ' + cmdScriptPath(opts));
       console.log(buildCmdScript(opts));
+      console.log('# ' + vbsScriptPath(opts));
+      console.log(buildVbsScript(opts));
       console.log('# ' + windowsCreateCommand(opts));
     } else if (opts.platform === 'darwin') {
       console.log('# ' + plistPath());
@@ -342,4 +372,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { buildCmdScript, buildTaskXml, windowsXmlPath, buildPlist, buildCrontab, windowsCreateCommand, parseArgs, CRON_MARK, TASK_NAME };
+module.exports = { buildCmdScript, buildVbsScript, buildTaskXml, windowsXmlPath, buildPlist, buildCrontab, windowsCreateCommand, parseArgs, CRON_MARK, TASK_NAME };

@@ -141,7 +141,7 @@ _Avoid_: 在调用点再写一次判定（v0.12 的 why 正则就这么漂移过
 
 **续发（partial resume）**: 日报分片发到一半失败时，marker 记 `complete:false` + 已发分片；下次运行只补没发的，并跳过群内去重（那半篇是自己发的）。返回体带 `sentChunks` / `partial` / `resumed`。
 
-**跨平台安装器**: `tools/install-schedule.js` 按平台生成调度条目（schtasks / launchd / crontab），生成函数是纯函数，重复安装幂等。**不再用 conhost --headless**。
+**跨平台安装器**: `tools/install-schedule.js` 按平台生成调度条目（Windows：wscript + VBS 隐藏宿主 + .cmd；macOS launchd；Linux crontab），生成函数是纯函数，重复安装幂等。**不再用 conhost --headless**，也不让计划任务直接跑 .cmd。
 
 **工具错误 code**: `save_report` / `reject_report` 等工具的错误返回带稳定 `code`（VALIDATION / ID_FORMAT / ID_NOT_FOUND / READ_FAILED / WRITE_FAILED / UNKNOWN_TOOL / INTERNAL）。测试与宿主优先断言 code，中文文案可改。
 

@@ -27,7 +27,7 @@ v0.13 修了「出错时会怎样」（进程边界、自检、截断、单飞�
 `tools/doctor.js` 输出 17 项：运行时、数据目录/份数/天数、损坏文件、契约缺口、残留锁、errors.log、凭据三处、同步状态、云端 workflow 与槽位、发送账本。硬问题（✖）退出码 1。`--json` 给机器读。
 
 **D5 · 调度器按平台生成，不再借 shell**
-`tools/install-schedule.js`：Windows → `schtasks /SC DAILY` + 一个 `.cmd`；macOS → launchd plist；Linux → crontab 一行（带标记，幂等替换）。生成函数是纯函数，测试直接断言三种产物。已在本机实装：`FupanDigest` 现在每天 21:00 跑 `.cmd`（替代 conhost + pwsh）。
+`tools/install-schedule.js`：Windows → `schtasks` XML + `wscript.exe` 隐藏宿主 + 一个 `.cmd`；macOS → launchd plist；Linux → crontab 一行（带标记，幂等替换）。生成函数是纯函数，测试直接断言三种产物。已在本机实装：`FupanDigest` 现在每天 21:00 由 `wscript.exe` 隐藏启动 `.cmd`（替代 conhost + pwsh；也不让 Task Scheduler 直接跑 .cmd，避免控制台窗口）。
 
 **D6 · 分片续发**
 marker 增加 `complete` 字段：失败时写 `complete:false` + 已发分片；下次运行 `partial` 为真 → 跳过已发的分片继续发，且**跳过群内去重**（群里那半篇是我们自己发的，去重会永久卡住）。返回体带 `sentChunks`/`partial`/`resumed`。
