@@ -9,6 +9,7 @@ const assert = require('assert');
 const { decideCoverage } = require('../server/notify-policy.js');
 const { runCoverage } = require('../tools/daily-coverage.js');
 const sched = require('../tools/install-schedule.js');
+const { sendMarkdown } = require('../server/feishu.js');
 
 let passed = 0;
 const ok = (cond, label) => { assert.ok(cond, label); passed++; };
@@ -63,6 +64,16 @@ fs.writeFileSync(path.join(SESS, 'session.v4.jsonl.zstd'), zlib.zstdCompressSync
 
   const again = await runCoverage(Object.assign({}, base, { dryRun: false, send: async () => { throw new Error('已发过不应再发'); } }));
   ok(again.decision.send === false && again.decision.reason === 'already-pushed', '重跑读到 marker 不再发');
+
+  const http = require('http');
+  let got = '';
+  const srv = http.createServer((req, res) => { req.on('data', (d) => { got += d; }); req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"code":0}'); }); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  const webhook = await sendMarkdown({ webhook: 'http://127.0.0.1:' + port + '/hook', title: '对账测试', text: '正文' });
+  srv.close();
+  ok(webhook.ok === true && webhook.channel === 'webhook', 'webhook 通道发送成功');
+  ok(got.includes('对账测试') && got.includes('正文'), 'webhook 请求体含标题与正文');
 
   const script = sched.buildCmdScript({ dataDir: DATA, days: 3, coverageSend: false });
   ok(script.includes('daily-coverage.js') && script.includes('--dry-run'), '计划任务默认安装 dry-run 对账');

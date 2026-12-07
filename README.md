@@ -159,7 +159,7 @@ node tools/setup-cloud-digest.js --check
 | P 对账 CLI | `tools/reconcile-coverage.js`：pending exit 2、covered exit 0、dry-run 不写盘、doctor 读状态 | seam-p · 11 断言 |
 | O 决策库 | `server/decisions.js`：一条一个文件、空理由拒绝、同理由幂等、改理由追加 history、原子写 | seam-o · 11 断言 |
 | R 对账 E2E | 真实 stdio MCP：候选 → 跳过 → 幂等 → 补录 save_report → covered | seam-r · 10 断言 |
-| Q 每日提醒 | 空日 A+B / 有复盘只 A / 最多 3 条 / marker 不重发 / dry-run 不写 marker / 计划任务接对账 | seam-q · 17 断言 |
+| Q 每日提醒 | 空日 A+B / 有复盘只 A / 最多 3 条 / marker 不重发 / dry-run 不写 marker / webhook 发送 / 计划任务接对账 | seam-q · 19 断言 |
 
 四问中文标签表只存在于 `server/view-model.js` 一处，随每个 `/reports` 响应下发给浏览器。gbrain 双写为模型侧约定（可用则顺手 capture，缺席静默跳过，零硬耦合）。
 
@@ -201,7 +201,7 @@ node tools/backfill-reports.js manifest.json   # --dry-run 先看
 ## 测试与 CI
 
 ```bash
-npm test        # 19 条缝 522 断言（真实子进程 + 真实 stub HTTP，非内存 mock）
+npm test        # 19 条缝 524 断言（真实子进程 + 真实 stub HTTP，非内存 mock）
 npm run check   # 静态门禁：全部 .js/.mjs 逐个 node --check + 真加载 host.mjs
 ```
 

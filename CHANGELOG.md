@@ -30,7 +30,7 @@
   dry-run 只写 `coverage-last.json`（doctor 读），`--send` 成功才写 `coverage-pushed/<date>.json`，
   重跑不重发；飞书通道与日报一致（webhook 优先，应用通道要求显式 chat_id，不猜群）
 - `install-schedule` 生成的 .cmd 在 digest 后追加对账步骤，默认 `--dry-run`；
-  `--coverage-send` 才安装真发。seam-q 17 断言；测试总数 522
+  `--coverage-send` 才安装真发。seam-q 19 断言（含本地 webhook 回环）；测试总数 524
 
 - `tools/setup-cloud-digest.js` 的 `--push` 被非快进拒绝时自动 `pull --rebase` 后重推
   （与 `server/sync.js` 同策略）：云端 workflow 每天也回写 pushed 账本，手动 setup

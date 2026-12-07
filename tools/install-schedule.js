@@ -76,9 +76,11 @@ function buildCmdScript(opts) {
     'set "FUPAN_DATA_DIR=' + opts.dataDir + '"',
     'set "GIT_TERMINAL_PROMPT=0"',
     '"' + process.execPath + '" "' + DIGEST + '" --catch-up --catch-up-days ' + opts.days + ' --data-dir "' + opts.dataDir + '" >> "' + log + '" 2>&1',
+    'set "DIGEST_EXIT=%ERRORLEVEL%"',
     'rem 交付对账：接在日报后面同一时刻跑；默认 dry-run，观察一周再加 --coverage-send',
     '"' + process.execPath + '" "' + COVERAGE + '" ' + (opts.coverageSend ? '--send' : '--dry-run') + ' --data-dir "' + opts.dataDir + '" >> "' + path.join(opts.dataDir, 'coverage-task.log') + '" 2>&1',
-    'exit /b %ERRORLEVEL%',
+    'if not "%DIGEST_EXIT%"=="0" exit /b %DIGEST_EXIT%',
+    'exit /b 0',
     ''
   ].join('\r\n');
 }
