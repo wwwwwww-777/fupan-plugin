@@ -33,6 +33,7 @@ function parseArgs(argv) {
 }
 
 function defaultSessionsDir() {
+  if (process.env.FUPAN_SESSIONS_DIR) return process.env.FUPAN_SESSIONS_DIR;
   if (process.env.DSH_SESSIONS_DIR) return process.env.DSH_SESSIONS_DIR;
   if (process.env.DSH_PROFILE_DIR) return path.join(path.dirname(path.dirname(path.resolve(process.env.DSH_PROFILE_DIR))), 'sessions');
   return path.join(os.homedir(), '.dsh', 'sessions');

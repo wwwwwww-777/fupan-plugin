@@ -35,6 +35,7 @@ function parseArgs(argv) {
 }
 
 function defaultSessionsDir() {
+  if (process.env.FUPAN_SESSIONS_DIR) return process.env.FUPAN_SESSIONS_DIR;
   if (process.env.DSH_SESSIONS_DIR) return process.env.DSH_SESSIONS_DIR;
   if (process.env.DSH_PROFILE_DIR) return path.join(path.dirname(path.dirname(path.resolve(process.env.DSH_PROFILE_DIR))), 'sessions');
   return path.join(os.homedir(), '.dsh', 'sessions');
@@ -49,9 +50,51 @@ function sinceDayOf(value, today) {
   throw new Error('--since 只接受 14d 或 YYYY-MM-DD: ' + v);
 }
 
-function collectBuckets(sessionsDir) {
+// 会话扫描缓存：mcp-server 的 list_pending 是同步 JSON-RPC handler，首次 67s 的
+// 全量解码会卡住同进程的 save_report。按「目录内每个文件的 mtime+size」做签名：
+// 内容没变的会话直接复用上次结果，变了才重新 zstd 解码。
+const sessionCache = new Map();
+const diskCacheLoaded = new Set();
+
+function loadDiskCache(file) {
+  if (!file || diskCacheLoaded.has(file)) return;
+  diskCacheLoaded.add(file);
+  try {
+    const obj = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const [k, v] of Object.entries(obj.entries || {})) {
+      if (!sessionCache.has(k)) sessionCache.set(k, v);
+    }
+  } catch { /* 首次/缓存损坏：全量扫描 */ }
+}
+
+function saveDiskCache(file) {
+  if (!file) return;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = file + '.tmp-' + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, entries: Object.fromEntries(sessionCache) }), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch { /* 只读环境：下次再扫 */ }
+}
+
+function sessionSignature(full) {
+  let maxMtime = 0;
+  const parts = [];
+  for (const ent of fs.readdirSync(full, { withFileTypes: true })) {
+    const st = fs.statSync(path.join(full, ent.name));
+    if (st.mtimeMs > maxMtime) maxMtime = st.mtimeMs;
+    parts.push(ent.name + ':' + st.mtimeMs + ':' + st.size);
+  }
+  return { maxMtime: maxMtime, key: parts.sort().join('|') };
+}
+
+function collectBuckets(sessionsDir, opts) {
+  const o = opts || {};
   const buckets = []; const undecodable = [];
   if (!fs.existsSync(sessionsDir)) throw new Error('sessions 目录不存在: ' + sessionsDir);
+  loadDiskCache(o.cacheFile);
+  // 只解码窗口内活跃过的会话：没被写过的会话不可能在窗口内产生新 bucket。
+  const sinceMs = o.sinceDay ? Date.parse(o.sinceDay + 'T00:00:00+08:00') : 0;
   const slugs = fs.readdirSync(sessionsDir).filter(function (n) {
     const p = path.join(sessionsDir, n);
     return fs.statSync(p).isDirectory() && fs.readdirSync(p).length > 0;
@@ -62,19 +105,40 @@ function collectBuckets(sessionsDir) {
       if (!entry.startsWith('session-')) continue;
       const full = path.join(dir, entry);
       if (!fs.statSync(full).isDirectory()) continue;
+      let sig;
+      try { sig = sessionSignature(full); } catch (e) { undecodable.push({ slug: slug, entry: entry, error: e.message }); continue; }
+      if (sinceMs && sig.maxMtime < sinceMs) continue;
+      const cached = sessionCache.get(full);
+      if (cached && cached.key === sig.key) {
+        if (cached.error) undecodable.push({ slug: slug, entry: entry, error: cached.error });
+        else for (const b of cached.buckets) buckets.push(Object.assign({}, b, { session: cached.session }));
+        continue;
+      }
       let s;
       try { s = require('./scan-sessions.js').scanSessionDir(full); }
-      catch (e) { undecodable.push({ slug: slug, entry: entry, error: e.message }); continue; }
-      if (!s) continue;
-      if (s.error) { undecodable.push({ slug: slug, entry: entry, error: s.error }); continue; }
+      catch (e) {
+        sessionCache.set(full, { key: sig.key, error: e.message });
+        undecodable.push({ slug: slug, entry: entry, error: e.message });
+        continue;
+      }
+      if (!s) { sessionCache.set(full, { key: sig.key, buckets: [], session: entry }); continue; }
+      if (s.error) {
+        sessionCache.set(full, { key: sig.key, error: s.error });
+        undecodable.push({ slug: slug, entry: entry, error: s.error });
+        continue;
+      }
+      const own = [];
       for (const b of Object.values(s.days || {})) {
-        buckets.push(Object.assign({}, b, {
+        own.push(Object.assign({}, b, {
           session: s.id, parentSession: s.parentSession || '', delegationDepth: s.delegationDepth || 0,
           title: b.title || s.title || ''
         }));
       }
+      sessionCache.set(full, { key: sig.key, buckets: own, session: s.id });
+      for (const b of own) buckets.push(b);
     }
   }
+  saveDiskCache(o.cacheFile);
   return { buckets: buckets, undecodable: undecodable };
 }
 
@@ -109,7 +173,10 @@ function main() {
   const today = shanghaiToday();
   const sinceDay = sinceDayOf(args.since, today);
 
-  const scanned = collectBuckets(sessionsDir);
+  const scanned = collectBuckets(sessionsDir, {
+    sinceDay: sinceDay,
+    cacheFile: path.join(dataDir, '.coverage-scan-cache.json')
+  });
   const reports = require('../server/storage.js').open(dataDir).query({ limit: 1000000 }).reports;
   const decisions = loadDecisions(dataDir);
   const undecodable = scanned.undecodable.concat(decisions.corrupt.map(function (c) {

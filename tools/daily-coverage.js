@@ -59,7 +59,7 @@ async function runCoverage(opts) {
 
   const out = {
     ok: true, date: date, dryRun: dryRun, reportCount: reportCount,
-    counts: res.counts, decision: { send: decision.send, reason: decision.reason, count: decision.items.length, text: decision.text },
+    warning: res.warning || '', counts: res.counts, decision: { send: decision.send, reason: decision.reason, count: decision.items.length, text: decision.text },
     sent: false, markerWritten: false
   };
   if (decision.send && !dryRun) {
@@ -89,7 +89,7 @@ async function runCoverage(opts) {
   /* 状态文件每次都写（dry-run 也写）：doctor 靠它显示 pending，而不是重扫会话。 */
   const state = {
     generatedAt: Date.now(), date: date, counts: res.counts,
-    pending: res.pending, decision: out.decision, sent: out.sent, dryRun: dryRun
+    warning: res.warning || '', pending: res.pending, decision: out.decision, sent: out.sent, dryRun: dryRun
   };
   writeAtomic(path.join(dataDir, 'coverage-last.json'), state);
   return out;

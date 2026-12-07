@@ -38,6 +38,7 @@ function parseArgs(argv) {
   const out = {
     at: '21:00',
     dataDir: process.env.FUPAN_DATA_DIR || path.join(os.homedir(), '.dsh-fupan'),
+    sessionsDir: process.env.FUPAN_SESSIONS_DIR || '',
     days: 3,
     platform: process.platform,
     dryRun: false,
@@ -49,6 +50,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--at') out.at = argv[++i];
     else if (a === '--data-dir') out.dataDir = argv[++i];
+    else if (a === '--sessions-dir') out.sessionsDir = argv[++i];
     else if (a === '--days') out.days = Number(argv[++i]);
     else if (a === '--platform') out.platform = argv[++i];
     else if (a === '--dry-run') out.dryRun = true;
@@ -73,13 +75,19 @@ function buildCmdScript(opts) {
     '@echo off',
     'rem fupan-digest — 由 tools/install-schedule.js 生成，重装会覆盖',
     'setlocal',
+    // 中文 Windows 默认 936：脚本里的中文路径/日志会被按 GBK 读成乱码
+    'chcp 65001 >nul',
     'set "FUPAN_DATA_DIR=' + opts.dataDir + '"',
     'set "GIT_TERMINAL_PROMPT=0"',
     '"' + process.execPath + '" "' + DIGEST + '" --catch-up --catch-up-days ' + opts.days + ' --data-dir "' + opts.dataDir + '" >> "' + log + '" 2>&1',
     'set "DIGEST_EXIT=%ERRORLEVEL%"',
     'rem 交付对账：接在日报后面同一时刻跑；默认 dry-run，观察一周再加 --coverage-send',
-    '"' + process.execPath + '" "' + COVERAGE + '" ' + (opts.coverageSend ? '--send' : '--dry-run') + ' --data-dir "' + opts.dataDir + '" >> "' + path.join(opts.dataDir, 'coverage-task.log') + '" 2>&1',
+    '"' + process.execPath + '" "' + COVERAGE + '" ' + (opts.coverageSend ? '--send' : '--dry-run') + (opts.sessionsDir ? ' --sessions-dir "' + opts.sessionsDir + '"' : '') + ' --data-dir "' + opts.dataDir + '" >> "' + path.join(opts.dataDir, 'coverage-task.log') + '" 2>&1',
+    'set "COVERAGE_EXIT=%ERRORLEVEL%"',
     'if not "%DIGEST_EXIT%"=="0" exit /b %DIGEST_EXIT%',
+    // 对账退出码 2 = 有 pending（不是故障）；只把 1（运行错误）上抛。
+    'if "%COVERAGE_EXIT%"=="1" exit /b 1',
+    'if "%COVERAGE_EXIT%"=="2" echo coverage: pending (see coverage-task.log)',
     'exit /b 0',
     ''
   ].join('\r\n');

@@ -142,6 +142,23 @@ function stableStringify(o) {
   return '{' + Object.keys(o).sort().map(k => JSON.stringify(k) + ':' + stableStringify(o[k])).join(',') + '}';
 }
 
+/* 判重只比核心内容，但 evidence/来源/标签/日期同样会被写盘。
+   同核心 + 这些字段有差异时，不能回一个 duplicate 就把新内容静默吞掉——
+   必须告诉写的人「带 id 覆写」，否则磁盘永远停在第一版。 */
+function differingFields(existing, r) {
+  const diffs = [];
+  const same = (a, b) => stableStringify(a === undefined ? '' : a) === stableStringify(b === undefined ? '' : b);
+  if (!same(existing.evidence, r.evidence)) diffs.push('evidence');
+  if (!same(existing.source, r.source)) diffs.push('source');
+  if (!same(existing.methodology_tags, r.tags)) diffs.push('methodology_tags');
+  if (!same(existing.load_bearing, r.loadBearing)) diffs.push('load_bearing');
+  // occurred_at 只在调用方显式给了时才比：没给时服务端按 date/now 推导，
+  // 重试同一份内容不应该因此被判成"有差异"。
+  if (r.occurredAt && !same(existing.occurred_at, r.occurredAt)) diffs.push('occurred_at');
+  if (r.note && !same(existing.note, r.note)) diffs.push('note');
+  return diffs;
+}
+
 function hashContent(title, summary, stages, provenance, session, core) {
   return crypto.createHash('sha256')
     .update(stableStringify({ title, summary: summary || '', stages, provenance, session: session || '', pivot: (core && core.pivot) || '', insight: (core && core.insight) || '' }))
@@ -378,7 +395,13 @@ function saveLocked(r, date, warns, given) {
   /* 新增前先判重：同内容重复提交按 hash 幂等（回填重跑不会产生第二份） */
   const existing = day.reports.find(x => x && x.hash === h);
   if (existing) {
+    const changed = differingFields(existing, r);
     const body = attachHints({ ok: true, duplicate: true, id: existing.id, date, quality: existing.quality ? { score: existing.quality.score, issues: (existing.quality.issues || []).slice(0, 5) } : undefined });
+    if (changed.length) {
+      body.changed_fields = changed;
+      body.action = 'rewrite';
+      body.action_message = '同核心内容已存在（id ' + existing.id + '），但 ' + changed.join('/') + ' 与已存版本不同；这些字段不会被 duplicate 结果写入。请带 id ' + existing.id + ' 覆写（其余字段原样重传）。';
+    }
     if (warns.length) body.warnings = warns;
     return { content: [{ type: 'text', text: JSON.stringify(body) }] };
   }

@@ -26,6 +26,8 @@ ok(rolled.length === 1, '子会话并回父桶后只剩一个桶');
 ok(rolled[0].gitCommits === 3 && rolled[0].toolCalls === 50, '父桶取子会话的信号最大值');
 ok(rolled[0].tier === 'A', '子会话的 commit 把父桶升到 A');
 ok(rolled[0].viaChild.length === 1 && rolled[0].viaChild[0] === 'c', '记录 viaChild');
+rollupBuckets([parent, child]);
+ok(rolled[0].viaChild.length === 1 && !parent.viaChild, 'rollupBuckets 不改入参（二次调用不叠加 viaChild）');
 
 const orphan = Object.assign(b({ session: 'o', day: '2026-12-07', tier: 'child', gitCommits: 1, userTurns: 2 }), { parentSession: 'missing', delegationDepth: 1 });
 const rolled2 = rollupBuckets([orphan]);

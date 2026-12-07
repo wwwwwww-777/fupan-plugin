@@ -38,4 +38,16 @@ fs.writeFileSync(path.join(corruptDir, 'broken.json'), '{not json');
 const loaded = loadDecisions(DIR);
 ok(loaded.decisions.length === 1 && loaded.corrupt.length === 1, '坏决策文件不静默丢，按 corrupt 返回');
 
+const future = recordSkip(DIR, { session: 'session-oooo', day: '2099-01-01', reason: '未来' });
+ok(future.ok === false && /未来/.test(future.errors.join('')), '拒绝跳过未来日期');
+
+/* 同键坏文件：重写前必须隔离，不能直接覆盖 */
+const target = recordSkip(DIR, { session: 'session-corrupt', day: '2026-12-06', reason: '先写一条' });
+fs.writeFileSync(target.path, '{broken');
+const repaired = recordSkip(DIR, { session: 'session-corrupt', day: '2026-12-06', reason: '修好再写' });
+ok(repaired.ok === true && repaired.duplicate === false, '坏文件可重写');
+const quarantined = fs.readdirSync(path.dirname(target.path)).filter((f) => f.indexOf('.corrupt-') >= 0);
+ok(quarantined.length === 1, '坏文件被隔离保留（数据只增不毁）');
+ok(JSON.parse(fs.readFileSync(target.path, 'utf8')).reason === '修好再写', '新决策内容正确');
+
 console.log('SEAM O: ' + passed + ' PASS');

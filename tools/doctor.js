@@ -109,6 +109,8 @@ function doctor(opts) {
   if (!coverageState || !coverageState.counts) {
     add('info', 'capture.pending', '还没跑过交付对账（node tools/reconcile-coverage.js --dry-run）');
     add('info', 'capture.undecodable', '还没有对账状态');
+  } else if (coverageState.warning) {
+    add('warn', 'capture.pending', '对账读不到会话目录，pending=0 不可信：' + String(coverageState.warning).slice(0, 120));
   } else {
     const cp = coverageState.counts.pending || 0;
     const oldest = (coverageState.pending || []).map((p) => p.day).sort()[0] || '';
@@ -140,11 +142,14 @@ function doctor(opts) {
   const appId = pick('FEISHU_APP_ID');
   const appSecret = pick('FEISHU_APP_SECRET');
   const chatId = pick('FUPAN_FEISHU_CHAT_ID');
+  const maskId = (s) => s.length <= 6 ? '***' : s.slice(0, 3) + '***' + s.slice(-4);
   if (webhook) {
-    add('ok', 'creds.feishu', 'webhook 通道已配置（' + webhook.replace(/^https?:\/\//, '').slice(0, 48) + '）');
+    // 只露域名：webhook 的路径就是凭据，doctor 输出会被贴进 issue/聊天
+    const host = webhook.replace(/^https?:\/\//, '').split('/')[0];
+    add('ok', 'creds.feishu', 'webhook 通道已配置（' + host + '/***）');
   } else if (appId && appSecret) {
     add('ok', 'creds.feishu', 'app 通道已配置（APP_ID ' + appId.length + ' 字符，APP_SECRET ' + appSecret.length + ' 字符'
-      + (chatId ? '，指定群 ' + chatId : '，未指定群：按群名「复盘」自动找') + '）');
+      + (chatId ? '，指定群 ' + maskId(chatId) : '，未指定群：按群名「复盘」自动找') + '）');
   } else {
     add('fail', 'creds.feishu', '没有 webhook，也没有 FEISHU_APP_ID + FEISHU_APP_SECRET：日报发不出去（环境变量或 feishu.env 二选一）');
   }

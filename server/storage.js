@@ -134,10 +134,9 @@ function open(dataDir) {
       rec = got.data;
       if (key) parseCache.set(file, { key: key, rec: rec });
     }
+    // 读路径只做内存升级，不落盘：query 一次可能迁移上百条，这里写文件既没有锁，
+    // 又会让「只读查询」变成写操作（审查 P2-8）。旧记录等下次真正保存时再升级。
     const mig = migrateRec(rec);
-    if (mig.changed) {
-      try { writeDelivery(mig.rec); } catch { /* 只读环境：读得到就行 */ }
-    }
     return { ok: true, rec: mig.rec, file };
   }
 

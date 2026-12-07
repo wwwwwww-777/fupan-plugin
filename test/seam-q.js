@@ -75,9 +75,18 @@ fs.writeFileSync(path.join(SESS, 'session.v4.jsonl.zstd'), zlib.zstdCompressSync
   ok(webhook.ok === true && webhook.channel === 'webhook', 'webhook 通道发送成功');
   ok(got.includes('对账测试') && got.includes('正文'), 'webhook 请求体含标题与正文');
 
+  const blind = await runCoverage({ dataDir: DATA, sessionsDir: path.join(TMP, 'no-such-sessions'), date: '2026-12-06', now: '2026-12-07T12:00:00+08:00', dryRun: true });
+  ok(blind.warning && blind.counts.pending === 0, '会话目录不存在时 pending=0 带 warning');
+  const blindState = JSON.parse(fs.readFileSync(path.join(DATA, 'coverage-last.json'), 'utf8'));
+  ok(blindState.warning === blind.warning, 'warning 写进状态文件，doctor 不会误报全绿');
+
   const script = sched.buildCmdScript({ dataDir: DATA, days: 3, coverageSend: false });
   ok(script.includes('daily-coverage.js') && script.includes('--dry-run'), '计划任务默认安装 dry-run 对账');
   ok(sched.buildCmdScript({ dataDir: DATA, days: 3, coverageSend: true }).includes('--send'), '--coverage-send 才安装真发');
+  const withSessions = sched.buildCmdScript({ dataDir: DATA, days: 3, coverageSend: false, sessionsDir: 'D:/sessions' });
+  ok(withSessions.includes('--sessions-dir "D:/sessions"'), '对账行显式传 --sessions-dir（容器/自定义目录也能对上）');
+  ok(withSessions.includes('chcp 65001'), '计划任务先切 UTF-8，中文路径不再被 GBK 读坏');
+  ok(withSessions.includes('COVERAGE_EXIT') && withSessions.includes('"2"'), '对账退出码 2（有 pending）被单独识别，不误判为失败');
 
   console.log('SEAM Q: ' + passed + ' PASS');
 })().catch((e) => { console.error('SEAM Q FAILED: ' + (e && e.stack || e)); process.exitCode = 1; });

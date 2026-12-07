@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { decisionPath } = require('./coverage.js');
+const { shanghaiDay } = require('./dates.js');
 
 const MAX_REASON = 200;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -21,6 +22,10 @@ function validateSkip(input) {
   if (!session) errs.push('缺 session');
   if (session.length > 200) errs.push('session 太长（>200）');
   if (!DATE_RE.test(day)) errs.push('day 须为 YYYY-MM-DD');
+  else {
+    const today = shanghaiDay((input && input.now) || new Date().toISOString());
+    if (today && day > today) errs.push('不能跳过未来日期（' + day + ' 晚于今天 ' + today + '）');
+  }
   if (!reason) errs.push('缺 reason：说清「为什么跳过」，空理由不接受');
   if (reason.length > MAX_REASON) errs.push('reason ' + reason.length + ' 字，超过 ' + MAX_REASON);
   return { ok: errs.length === 0, errors: errs, session: session, day: day, reason: reason };
@@ -50,6 +55,11 @@ function recordSkip(dataDir, input) {
   if (!v.ok) return { ok: false, errors: v.errors };
   const file = decisionPath(dataDir, v.session, v.day);
   const existing = readDecision(file);
+  /* 坏文件先隔离再写：直接覆盖会把可能还能人工抢救的字节抹掉（数据只增不毁）。 */
+  if (!existing && fs.existsSync(file)) {
+    const quarantine = file + '.corrupt-' + Date.now();
+    fs.renameSync(file, quarantine);
+  }
   const now = (input && input.now) || new Date().toISOString();
   const decidedBy = String((input && input.decided_by) || 'user');
   if (existing && existing.status === 'skipped' && existing.reason === v.reason) {

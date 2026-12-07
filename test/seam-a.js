@@ -200,6 +200,12 @@ async function main() {
   }));
   ok(dup.duplicate === true && dup.id === saved.id, '重复提交返回 duplicate + 原 id');
   ok(readDayReports(todayStr()).length === beforeDup, '重复提交没有重复入库');
+  const evDup = readTool(await callTool('save_report', {
+    title: '缝A交付', stages: { what: '一句话', why: '没选 B，因为贵' }, provenance: 'seam-a 测试',
+    evidence: 'pnpm test → 42 passed', methodology_tags: ['测试']
+  }));
+  ok(evDup.duplicate === true && evDup.action === 'rewrite' && (evDup.changed_fields || []).includes('evidence'), '同核心但 evidence 不同：返回 rewrite 而不是静默吞掉');
+  ok(evDup.id === saved.id, '差异判重仍指向原 id（带 id 覆写）');
 
   // -- 旧八阶段键：内容照收 + 警告（v0.4 会静默丢弃，回归测试）--
   const legacy = readTool(await callTool('save_report', {

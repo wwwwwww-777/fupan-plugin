@@ -4,6 +4,7 @@
  * 没有 sessions 目录（云端/换机）时返回空并带 warning，而不是报错。
  */
 const fs = require('fs');
+const path = require('path');
 const { shanghaiDay } = require('./dates.js');
 const { buildCoverage, loadDecisions, addDays } = require('./coverage.js');
 const scanner = require('../tools/scan-sessions.js');
@@ -23,13 +24,16 @@ function listPending(opts) {
   if (!fs.existsSync(sessionsDir)) {
     return { pending: [], covered: [], skipped: [], expired: [], undecodable: [], counts: { pending: 0, covered: 0, skipped: 0, expired: 0, undecodable: 0 }, warning: 'sessions 目录不存在：' + sessionsDir, sessionsDir: sessionsDir };
   }
-  const scanned = collectBuckets(sessionsDir);
+  const sinceDay = addDays(shanghaiDay(now) || now.slice(0, 10), -days);
+  const scanned = collectBuckets(sessionsDir, {
+    sinceDay: sinceDay,
+    cacheFile: dataDir ? path.join(dataDir, '.coverage-scan-cache.json') : ''
+  });
   const reports = require('./storage.js').open(dataDir).query({ limit: 1000000 }).reports;
   const decisions = loadDecisions(dataDir);
   const undecodable = scanned.undecodable.concat(decisions.corrupt.map(function (c) {
     return { slug: 'decisions', entry: c.file, error: c.error };
   }));
-  const sinceDay = addDays(shanghaiDay(now) || now.slice(0, 10), -days);
   const res = buildCoverage({
     buckets: scanned.buckets, reports: reports, decisions: decisions.decisions,
     undecodable: undecodable, now: now, sinceDay: sinceDay

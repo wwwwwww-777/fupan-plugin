@@ -71,8 +71,11 @@ function rollupBuckets(buckets, cfg) {
   const children = [];
   for (const b of buckets || []) {
     if (!b) continue;
-    if ((b.delegationDepth || 0) > 0 && b.parentSession) children.push(b);
-    else adults.push(b);
+    // 纯函数：所有修改都发生在副本上。以前直接改入参，同一批 buckets 第二次调用
+    // 会把 viaChild 重复叠加，面板/对账共用一个数组时结果会漂。
+    const copy = Object.assign({}, b, { viaChild: Array.isArray(b.viaChild) ? b.viaChild.slice() : [] });
+    if ((copy.delegationDepth || 0) > 0 && copy.parentSession) children.push(copy);
+    else adults.push(copy);
   }
   const index = new Map();
   for (const b of adults) index.set(b.session + '|' + b.day, b);
