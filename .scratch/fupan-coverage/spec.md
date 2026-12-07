@@ -189,6 +189,8 @@ Tier B 在 D-1 有报告时不提醒（避免每天 3 条「看项目」的噪�
 
 - `lib/session-activity.js`：`scanText(text)` → `{totals, days, meta}`、`classifyBucket(bucket, meta, cfg)`（阶段 0 实现）。
 - `server/coverage.js`：`rollupBuckets(buckets, cfg)`、`buildCoverage({buckets, reports, decisions, undecodable, now, sinceDay, cfg})` → `{pending, covered, skipped, expired, undecodable}`、`loadDecisions(dataDir)`、`decisionPath(dataDir, session, day)`。
+- `server/notify-policy.js`：`decideCoverage({targetDay, pending, reportCount, alreadyPushed})` → `{send, reason, items, text}`。
+- `tools/daily-coverage.js`：`runCoverage({dataDir, sessionsDir, date, now, dryRun, send})`；默认 dry-run，发送成功才写 marker。
 - `tools/reconcile-coverage.js`：`--sessions-dir`、`--data-dir`、`--since 14d`、`--json`、`--notify`、`--dry-run`；有 pending 时退出码 2（供调度器判断）。
 - `tools/scan-sessions.js`：改用 lib；修 `fupanSaves`；输出增 `days[]`（每桶信号），保留旧字段兼容。
 - MCP 新工具：`list_pending({days=14})`、`record_skip({session, day, reason})`。工具描述里写明「仅在用户明确说跳过时调用」。
@@ -256,7 +258,7 @@ seams 编号续在现有 11 条之后：
 
 | 4 | 面板「待归档」视图 / 会话内提醒（若 DSH 有会话结束钩子） | 待评估 | 高，跨宿主 |
 
-进度：阶段 0 已提交（709b800），阶段 1 已实现（coverage.js + reconcile-coverage.js + doctor 21 项 + seam-m/n/p），阶段 2 已实现（decisions.js + list_pending/record_skip + seam-o/r），阶段 3 未开始。
+进度：阶段 0 已提交（709b800），阶段 1 已实现（coverage.js + reconcile-coverage.js + doctor 21 项 + seam-m/n/p），阶段 2 已实现（decisions.js + list_pending/record_skip + seam-o/r），阶段 3 已实现 dry-run（daily-coverage.js + notify-policy.js + feishu.js + seam-q）；真发需 `--coverage-send` 重装任务，观察一周后再开。
 
 阶段 0～2 全部只读或只增，不影响现有日报；阶段 3 默认 `--dry-run` 观察一周再开真发（21:00 批次里只写日志和 marker，不发飞书）。
 

@@ -24,7 +24,13 @@
   （仅在用户明确说跳过时调用，理由必填 ≤200 字）；决策一条一个文件、原子写、同理由幂等、
   改理由追加 history，报告落库后 covered 优先于 skipped
 - 新增 seam-o（决策库 11 断言）与 seam-r（真实 stdio 端到端 10 断言）：
-  候选 → 跳过 → 幂等 → 补录 `save_report` → pending 消失；测试总数 505
+  候选 → 跳过 → 幂等 → 补录 `save_report` → pending 消失
+- 新增 `tools/daily-coverage.js` + `server/notify-policy.js` + `server/feishu.js`：
+  21:00 接在日报后对 D-1 对账；空日 A+B 都提、有复盘只提 A、最多 3 条；
+  dry-run 只写 `coverage-last.json`（doctor 读），`--send` 成功才写 `coverage-pushed/<date>.json`，
+  重跑不重发；飞书通道与日报一致（webhook 优先，应用通道要求显式 chat_id，不猜群）
+- `install-schedule` 生成的 .cmd 在 digest 后追加对账步骤，默认 `--dry-run`；
+  `--coverage-send` 才安装真发。seam-q 17 断言；测试总数 522
 
 - `tools/setup-cloud-digest.js` 的 `--push` 被非快进拒绝时自动 `pull --rebase` 后重推
   （与 `server/sync.js` 同策略）：云端 workflow 每天也回写 pushed 账本，手动 setup

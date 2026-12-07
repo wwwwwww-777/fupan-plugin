@@ -29,6 +29,7 @@ const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const DIGEST = path.join(ROOT, 'digest', 'digest.js');
+const COVERAGE = path.join(ROOT, 'tools', 'daily-coverage.js');
 const TASK_NAME = 'FupanDigest';
 const CRON_MARK = '# fupan-digest (managed by install-schedule.js)';
 const LAUNCHD_LABEL = 'com.fupan.digest';
@@ -40,6 +41,7 @@ function parseArgs(argv) {
     days: 3,
     platform: process.platform,
     dryRun: false,
+    coverageSend: false,
     check: false,
     remove: false,
   };
@@ -50,6 +52,7 @@ function parseArgs(argv) {
     else if (a === '--days') out.days = Number(argv[++i]);
     else if (a === '--platform') out.platform = argv[++i];
     else if (a === '--dry-run') out.dryRun = true;
+    else if (a === '--coverage-send') out.coverageSend = true;
     else if (a === '--check') out.check = true;
     else if (a === '--remove') out.remove = true;
   }
@@ -73,6 +76,8 @@ function buildCmdScript(opts) {
     'set "FUPAN_DATA_DIR=' + opts.dataDir + '"',
     'set "GIT_TERMINAL_PROMPT=0"',
     '"' + process.execPath + '" "' + DIGEST + '" --catch-up --catch-up-days ' + opts.days + ' --data-dir "' + opts.dataDir + '" >> "' + log + '" 2>&1',
+    'rem 交付对账：接在日报后面同一时刻跑；默认 dry-run，观察一周再加 --coverage-send',
+    '"' + process.execPath + '" "' + COVERAGE + '" ' + (opts.coverageSend ? '--send' : '--dry-run') + ' --data-dir "' + opts.dataDir + '" >> "' + path.join(opts.dataDir, 'coverage-task.log') + '" 2>&1',
     'exit /b %ERRORLEVEL%',
     ''
   ].join('\r\n');

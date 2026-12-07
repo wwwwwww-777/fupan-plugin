@@ -23,6 +23,9 @@ const GITIGNORE = [
   '*.log',
   '*.lock',
   '.sync-status.json',
+  /* 对账状态/marker 是机器本地状态（pending 列表 + 今天发没发），不是复盘数据 */
+  'coverage-last.json',
+  'coverage-pushed/',
   '*.tmp-*',
   'tmp/',
   '',
