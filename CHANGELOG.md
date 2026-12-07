@@ -2,7 +2,16 @@
 
 所有版本变更记录，最新在前。早期版本的逐缝演化叙述保留自原 README。
 
-## 未发布（可移植性 + 云端同步加固）
+## 未发布（可移植性 + 云端同步加固 + 交付对账）
+
+- 会话扫描改为**按事件自己的 `time` 分到北京日**（`lib/session-activity.js`），不再按
+  `lastTime` 把整场会话算一天：实测主会话跨 12-05～12-07，挂起标签页补一条 runtime-context
+  还会把日期推到新的一天。每个日桶带 Tier A/B 候选分级，供 v0.19 对账使用
+- 修复扫描器 `fupanSaves` 恒为 0：DSH 把 MCP 调用记在 `tool/ptc-dispatch-start`，旧实现只数
+  `tool/call`。同时用结果里的 `{"ok":true}` 判成功（真实结果是嵌套 `content` 数组，需递归剥开），
+  新增 `saveOks` 字段；嵌套的 write/edit/ops_bash 也计入工具与文件写入，不再只看到 run_code 壳
+- Tier A 只认 git commit：真实数据里文件写入几乎每个干活的会话都有（12-03 一天 13 个会话），
+  拿它当硬信号会让提醒天天出现；commit 才是不可逆的交付锚点。12-06 主会话按日桶判为 A
 
 - `tools/setup-cloud-digest.js` 的 `--push` 被非快进拒绝时自动 `pull --rebase` 后重推
   （与 `server/sync.js` 同策略）：云端 workflow 每天也回写 pushed 账本，手动 setup

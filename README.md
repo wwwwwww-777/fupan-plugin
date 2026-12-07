@@ -151,6 +151,8 @@ node tools/setup-cloud-digest.js --check
 | H 数据同步 | `server/sync.js`（debounce 推送 + 自动退避重试 + non-fast-forward 自动 rebase） | seam-h · 37 断言 |
 | I 健壮性 | 畸形 JSON 回 `-32700`、未知参数告警带版本、`/health` 自检、截断显式 | seam-i · 21 断言 |
 | J 运维工具 | doctor 19 项体检 + check 静态门禁 + 跨平台定时任务 + 云端 setup（push 被拒自动 rebase 重推） | seam-j · 79 断言 |
+| K 活动分桶 | `lib/session-activity.js`（按事件时间分北京日、Tier A/B 候选、跨午夜切桶） | seam-k · 15 断言 |
+| L 保存计数 | 扫描器数 `ptc-dispatch` 里的 save_report，并用结果 `{"ok":true}` 判成功 | seam-l · 5 断言 |
 
 四问中文标签表只存在于 `server/view-model.js` 一处，随每个 `/reports` 响应下发给浏览器。gbrain 双写为模型侧约定（可用则顺手 capture，缺席静默跳过，零硬耦合）。
 
@@ -192,7 +194,7 @@ node tools/backfill-reports.js manifest.json   # --dry-run 先看
 ## 测试与 CI
 
 ```bash
-npm test        # 11 条缝 423 断言（真实子进程 + 真实 stub HTTP，非内存 mock）
+npm test        # 13 条缝 449 断言（真实子进程 + 真实 stub HTTP，非内存 mock）
 npm run check   # 静态门禁：全部 .js/.mjs 逐个 node --check + 真加载 host.mjs
 ```
 

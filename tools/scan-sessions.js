@@ -16,6 +16,7 @@ const zlib = require('zlib');
 const cp = require('child_process');
 /* 日期口径（v0.15.1）：北京日期，与日报/面板一致 */
 const { shanghaiDay } = require('../server/dates.js');
+const activity = require('../lib/session-activity.js');
 
 function parseArgs(argv) {
   const a = { json: null, out: null, slug: null, sessionsDir: null, dataDir: null };
@@ -84,13 +85,6 @@ function decodeSessionFile(file) {
   return { text: one, via: 'zlib-single-frame', frames: frames, truncatedPossible: true };
 }
 
-function textOfContent(content) {
-  if (!Array.isArray(content)) return '';
-  let s = '';
-  for (const c of content) if (c && c.type === 'text' && typeof c.text === 'string') s += c.text;
-  return s;
-}
-
 function clip(s, n) { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; }
 
 function scanSessionDir(dir) {
@@ -99,53 +93,14 @@ function scanSessionDir(dir) {
   const file = files[files.length - 1]; // v4 优先（排序后 v4 > v1）
   const full = path.join(dir, file);
   let text; try { text = decodeSessionFile(full).text; } catch (e) { return { error: e.message, bytes: fs.statSync(full).size, dir: path.basename(dir) }; }
-  const s = {
-    dir: path.basename(dir), id: '', version: 0, createdAt: 0, lastTime: 0, delegationDepth: 0, cwd: '',
-    title: '', userTurns: 0, assistantMsgs: 0, assistantTextChars: 0, toolCalls: 0,
-    fileWrites: 0, scriptWrites: 0, bashRuns: 0, gitCommits: 0, fupanSaves: 0, changesEvents: 0,
-    bytes: fs.statSync(full).size, lines: 0, firstUser: '', lastAssistant: '', userMsgs: []
-  };
-  let firstUserTaken = false; let lastAssistantText = '';
-  for (const line of text.split('\n')) {
-    if (!line) continue;
-    let o; try { o = JSON.parse(line); } catch (e) { continue; }
-    s.lines++;
-    if (o.time && o.time > s.lastTime) s.lastTime = o.time;
-    if (o.type === 'session') { s.id = o.id || s.dir; s.version = o.version; s.createdAt = o.createdAt || 0; s.delegationDepth = o.delegationDepth || 0; s.cwd = o.cwd || ''; continue; }
-    if (o.type === 'session/title') { const t = o.data && o.data.title; if (t) s.title = t; continue; }
-    if (o.type === 'workspace/changes') { s.changesEvents++; continue; }
-    if (o.type === 'user/message') {
-      const d = o.data || {};
-      const kind = (d.source && d.source.kind) || '';
-      if (kind !== 'user') continue; // 排除 approval/runtime-context/nudge 等系统注入
-      s.userTurns++;
-      const t = textOfContent(d.content);
-      if (t) { s.userMsgs.push(clip(t, 200)); if (!firstUserTaken) { s.firstUser = clip(t, 300); firstUserTaken = true; } }
-      continue;
-    }
-    if (o.type === 'assistant/message') {
-      s.assistantMsgs++;
-      const t = textOfContent((o.data && o.data.message && o.data.message.content) || []);
-      s.assistantTextChars += t.length;
-      if (t) lastAssistantText = t; // 保留最后一条有文本的助手消息
-      continue;
-    }
-    if (o.type === 'tool/call') {
-      s.toolCalls++;
-      const d = o.data || {};
-      const name = d.name || '';
-      if (name === 'write' || name === 'edit' || name === 'str_replace_editor') s.fileWrites++;
-      if (name === 'ops_bash' || name === 'run_code') s.bashRuns++;
-      if (name === 'mcp__fupan__save_report') s.fupanSaves++;
-      if (name === 'run_code' && /writeFileSync|mkdirSync/.test(typeof d.arguments === 'string' ? d.arguments : '')) s.scriptWrites++;
-      const args = typeof d.arguments === 'string' ? d.arguments : '';
-      if (/git\s+commit/.test(args)) s.gitCommits++;
-      continue;
-    }
-  }
-  s.lastAssistant = clip(lastAssistantText, 700);
-  s.userMsgs = s.userMsgs.slice(0, 5);
-  return s;
+  /* v0.19：解析与按日分桶统一走 lib/session-activity（见该文件头注释）。
+     旧实现只数 tool/call 里的 save_report，DSH 的 MCP 调用在 ptc-dispatch-start 里，
+     所以 fupanSaves 恒为 0；现在同时数 ptc 派发并用结果里的 {"ok":true} 判成功。 */
+  const act = activity.scanText(text);
+  for (const b of Object.values(act.days)) b.tier = activity.classifyBucket(b, act.meta);
+  const out = Object.assign({ dir: path.basename(dir), bytes: fs.statSync(full).size }, act.totals, { days: act.days });
+  if (!out.id) out.id = out.dir;
+  return out;
 }
 
 /* 已有复盘的索引也走 server/storage.js：老日文件与新布局（每交付一文件）都能读，
