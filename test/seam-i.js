@@ -63,7 +63,7 @@ async function mcpPart() {
   ok(ping && typeof ping === 'object', '喂过畸形行之后 ping 仍然有回包（进程没死）');
 
   const tools = await call('tools/list');
-  ok((tools.tools || []).some((t) => t.name === 'reject_report') && (tools.tools || []).length === 3, 'tools/list 三个工具都在');
+  ok((tools.tools || []).some((t) => t.name === 'reject_report') && (tools.tools || []).some((t) => t.name === 'list_pending') && (tools.tools || []).some((t) => t.name === 'record_skip') && (tools.tools || []).length === 5, 'tools/list 五个工具都在');
 
   const saved = await call('tools/call', { name: 'save_report', arguments: { title: '未知参数探测', summary: '探测', stages: { what: 'w' }, provenance: 'seam-i', pivotty: 'typo' } });
   const savedBody = JSON.parse(saved.content[0].text);

@@ -23,7 +23,7 @@ AI 使用者的普遍痛点：**结果留下了，过程蒸发了**。哪里报�
 
 | 能力 | 说明 |
 |---|---|
-| MCP 工具 | `save_report`（校验 + 预算告警 + 幂等 + `id` 覆写 + 损坏隔离）/ `list_reports`（区间/会话过滤）/ `reject_report`（打回闭环） |
+| MCP 工具 | `save_report`（校验 + 预算告警 + 幂等 + `id` 覆写 + 损坏隔离）/ `list_reports`（区间/会话过滤）/ `reject_report`（打回闭环）/ `list_pending`（待归档候选）/ `record_skip`（用户明确跳过时记账） |
 | 会话面板 | 浏览器侧滑出面板，本对话交付实时可见（5s 轮询），回看 365 天 |
 | 飞书日报 | 三层形态（概览 / 每件一行 / 关键选择），零 LLM 调用，纯模板聚类 |
 | 质量分 | 八维 100 分（pivot 25 / insight 20 / 凭据 15 / 结构 10 / 结论 10 / why 10 / 预算 5 / 反套话 5），带规则代数戳 |
@@ -156,6 +156,8 @@ node tools/setup-cloud-digest.js --check
 | M 候选边界 | Tier A 只认 commit；Tier B 三个阈值；子会话并回父桶取最大值 | seam-m · 13 断言 |
 | N 覆盖判定 | 同日/午夜缝/跨两天/跳过/过期/回填按 date/子会话覆盖 | seam-n · 11 断言 |
 | P 对账 CLI | `tools/reconcile-coverage.js`：pending exit 2、covered exit 0、dry-run 不写盘、doctor 读状态 | seam-p · 11 断言 |
+| O 决策库 | `server/decisions.js`：一条一个文件、空理由拒绝、同理由幂等、改理由追加 history、原子写 | seam-o · 11 断言 |
+| R 对账 E2E | 真实 stdio MCP：候选 → 跳过 → 幂等 → 补录 save_report → covered | seam-r · 10 断言 |
 
 四问中文标签表只存在于 `server/view-model.js` 一处，随每个 `/reports` 响应下发给浏览器。gbrain 双写为模型侧约定（可用则顺手 capture，缺席静默跳过，零硬耦合）。
 
@@ -197,7 +199,7 @@ node tools/backfill-reports.js manifest.json   # --dry-run 先看
 ## 测试与 CI
 
 ```bash
-npm test        # 16 条缝 484 断言（真实子进程 + 真实 stub HTTP，非内存 mock）
+npm test        # 18 条缝 505 断言（真实子进程 + 真实 stub HTTP，非内存 mock）
 npm run check   # 静态门禁：全部 .js/.mjs 逐个 node --check + 真加载 host.mjs
 ```
 

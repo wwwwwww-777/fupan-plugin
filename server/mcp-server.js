@@ -22,6 +22,9 @@ const { qualityScore } = rules;
 /* v0.10 数据同步：dataDir 是 git 仓库时，保存后把复盘推到私有仓库（云端日报要用）。
    没配仓库时 scheduleSync 直接返回 no-repo，零开销。 */
 const sync = require('./sync');
+/* v0.19 交付对账：待归档列表 + 用户明确跳过时写决策（只增不毁，一条一个文件） */
+const pendingSvc = require('./pending');
+const decisions = require('./decisions');
 
 /* 进程边界（v0.13）：一个坏记录、一次漏 catch 的 Promise、一行畸形输入都不该让整个
    stdio 服务死掉——服务一死，这场对话里的复盘工具就全哑了，而且没有任何提示。
@@ -494,6 +497,59 @@ function handleReject(args) {
   return { content: [{ type: 'text', text: JSON.stringify({ ok: true, id, rejected: next.rejected }) }] };
 }
 
+/* ── 交付对账（v0.19 阶段 2）──────────────────────────────────── */
+const LIST_PENDING_SCHEMA = {
+  type: 'object',
+  properties: {
+    days: { type: 'number', description: '回看天数，默认 14，范围 1-365' }
+  }
+};
+const LIST_PENDING_DESCRIPTION = '【复盘·待归档】列出最近 N 天检测到「有交付迹象但没有复盘」的会话日（按 (会话, 北京日) 聚合，带轮次/提交数/结论字数）。只在用户问「有什么漏了 / 待归档 / 补录」或你准备起草补录时调用；不要主动催促用户。返回的 pending 只是候选，不是复盘，只有 save_report 才会入档。';
+const RECORD_SKIP_SCHEMA = {
+  type: 'object',
+  properties: {
+    session: { type: 'string', description: '会话 id（list_pending 返回的 session）' },
+    day: { type: 'string', description: '北京日期 YYYY-MM-DD（list_pending 返回的 day）' },
+    reason: { type: 'string', description: '为什么跳过（≤200 字，用户口吻；空理由拒绝）' }
+  },
+  required: ['session', 'day', 'reason']
+};
+const RECORD_SKIP_DESCRIPTION = '【复盘·跳过】仅在用户明确说「这天/这个交付跳过」时调用：记录一条跳过决策，之后对账不再提醒。理由必填（≤200 字），会随私有数据仓同步，别写敏感信息。不要替用户预判跳过；用户没回应就什么都不写，候选 14 天后自动过期。';
+
+function handleListPending(args) {
+  const days = args.days === undefined ? 14 : Number(args.days);
+  if (!Number.isFinite(days) || days < 1 || days > 365) return toolError('VALIDATION', 'days 须在 1-365 之间');
+  let res;
+  try { res = pendingSvc.listPending({ dataDir: DATA_DIR, days: days, now: new Date().toISOString() }); }
+  catch (e) { return toolError('PENDING_FAILED', '读待归档列表失败：' + (e && e.message ? e.message : String(e))); }
+  const body = {
+    ok: true, days: days, count: res.counts.pending, counts: res.counts,
+    pending: res.pending.map(function (p) {
+      return {
+        session: p.session, day: p.day, tier: p.tier, title: p.title,
+        userTurns: p.userTurns, gitCommits: p.gitCommits,
+        assistantTextChars: p.assistantTextChars, toolCalls: p.toolCalls,
+        viaChild: p.viaChild, orphanChild: p.orphanChild
+      };
+    })
+  };
+  if (res.warning) body.warning = res.warning;
+  if (res.undecodable && res.undecodable.length) body.undecodable = res.undecodable;
+  return { content: [{ type: 'text', text: JSON.stringify(body) }] };
+}
+
+function handleRecordSkip(args) {
+  const r = decisions.recordSkip(DATA_DIR, {
+    session: args.session, day: args.day, reason: args.reason,
+    decided_by: 'user', now: new Date().toISOString()
+  });
+  if (!r.ok) return toolError('VALIDATION', '校验失败：' + r.errors.join('；'));
+  sync.scheduleSync(DATA_DIR);
+  return { content: [{ type: 'text', text: JSON.stringify({
+    ok: true, duplicate: !!r.duplicate, session: r.decision.session, day: r.decision.day, reason: r.decision.reason
+  }) }] };
+}
+
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const rl = readline.createInterface({ input: process.stdin, terminal: false });
@@ -529,7 +585,9 @@ rl.on('line', (raw) => {
     return reply({ result: { tools: [
       { name: 'save_report', description: SAVE_DESCRIPTION, inputSchema: SAVE_SCHEMA },
       { name: 'list_reports', description: LIST_DESCRIPTION, inputSchema: LIST_SCHEMA },
-      { name: 'reject_report', description: REJECT_DESCRIPTION, inputSchema: REJECT_SCHEMA }
+      { name: 'reject_report', description: REJECT_DESCRIPTION, inputSchema: REJECT_SCHEMA },
+      { name: 'list_pending', description: LIST_PENDING_DESCRIPTION, inputSchema: LIST_PENDING_SCHEMA },
+      { name: 'record_skip', description: RECORD_SKIP_DESCRIPTION, inputSchema: RECORD_SKIP_SCHEMA }
     ] } });
   }
   if (method === 'tools/call') {
@@ -541,6 +599,8 @@ rl.on('line', (raw) => {
       if (toolName === 'save_report') return reply({ result: handleSave(args, metaSession) });
       if (toolName === 'list_reports') return reply({ result: handleList(args) });
       if (toolName === 'reject_report') return reply({ result: handleReject(args) });
+      if (toolName === 'list_pending') return reply({ result: handleListPending(args) });
+      if (toolName === 'record_skip') return reply({ result: handleRecordSkip(args) });
       return reply({ result: toolError('UNKNOWN_TOOL', '未知工具：' + toolName) });
     } catch (e) {
       return reply({ result: toolError('INTERNAL', '处理失败：' + (e && e.message ? e.message : String(e))) });

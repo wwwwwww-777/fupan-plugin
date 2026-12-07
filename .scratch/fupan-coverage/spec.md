@@ -256,7 +256,7 @@ seams 编号续在现有 11 条之后：
 
 | 4 | 面板「待归档」视图 / 会话内提醒（若 DSH 有会话结束钩子） | 待评估 | 高，跨宿主 |
 
-进度：阶段 0 已提交（709b800），阶段 1 已实现（coverage.js + reconcile-coverage.js + doctor 21 项 + seam-m/n/p），阶段 2 未开始。
+进度：阶段 0 已提交（709b800），阶段 1 已实现（coverage.js + reconcile-coverage.js + doctor 21 项 + seam-m/n/p），阶段 2 已实现（decisions.js + list_pending/record_skip + seam-o/r），阶段 3 未开始。
 
 阶段 0～2 全部只读或只增，不影响现有日报；阶段 3 默认 `--dry-run` 观察一周再开真发（21:00 批次里只写日志和 marker，不发飞书）。
 

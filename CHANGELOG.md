@@ -20,6 +20,11 @@
   12-06 主会话 A + 软创 B，12-07 主会话由当天报告 covered
 - doctor 增到 21 项：`capture.pending` / `capture.undecodable` 只读 `coverage-last.json`，
   不重扫会话；没跑过对账时是 info，不误报
+- MCP 新增 `list_pending`（只读候选：session/day/tier/轮次/提交数）与 `record_skip`
+  （仅在用户明确说跳过时调用，理由必填 ≤200 字）；决策一条一个文件、原子写、同理由幂等、
+  改理由追加 history，报告落库后 covered 优先于 skipped
+- 新增 seam-o（决策库 11 断言）与 seam-r（真实 stdio 端到端 10 断言）：
+  候选 → 跳过 → 幂等 → 补录 `save_report` → pending 消失；测试总数 505
 
 - `tools/setup-cloud-digest.js` 的 `--push` 被非快进拒绝时自动 `pull --rebase` 后重推
   （与 `server/sync.js` 同策略）：云端 workflow 每天也回写 pushed 账本，手动 setup
