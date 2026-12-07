@@ -4,6 +4,9 @@
 
 ## 未发布（可移植性 + 云端同步加固 + 交付对账）
 
+- 新增 `server/session-source.js` + `server/scan-cache.js`（ADR 0009）：会话目录解析收敛到
+  单一出口；扫描缓存带版本、损坏可重建、无变化不写盘。真实数据热缓存 65ms / 冷扫描 14.7s，
+  `list_pending` 首次 1.65s、第二次 109ms；新增 seam-s 26 断言
 - 会话扫描改为**按事件自己的 `time` 分到北京日**（`lib/session-activity.js`），不再按
   `lastTime` 把整场会话算一天：实测主会话跨 12-05～12-07，挂起标签页补一条 runtime-context
   还会把日期推到新的一天。每个日桶带 Tier A/B 候选分级，供 v0.19 对账使用

@@ -16,6 +16,7 @@ const zlib = require('zlib');
 const cp = require('child_process');
 /* 日期口径（v0.15.1）：北京日期，与日报/面板一致 */
 const { shanghaiDay } = require('../server/dates.js');
+const { defaultSessionsDir } = require('../server/session-source.js');
 const activity = require('../lib/session-activity.js');
 
 function parseArgs(argv) {
@@ -30,13 +31,6 @@ function parseArgs(argv) {
     else { console.error('未知参数: ' + t); process.exit(2); }
   }
   return a;
-}
-
-function defaultSessionsDir() {
-  if (process.env.FUPAN_SESSIONS_DIR) return process.env.FUPAN_SESSIONS_DIR;
-  if (process.env.DSH_SESSIONS_DIR) return process.env.DSH_SESSIONS_DIR;
-  if (process.env.DSH_PROFILE_DIR) return path.join(path.dirname(path.dirname(path.resolve(process.env.DSH_PROFILE_DIR))), 'sessions');
-  return path.join(os.homedir(), '.dsh', 'sessions');
 }
 
 /* 解码 .jsonl.zstd。DSH 的会话文件是多帧流式追加：Node zlib 只解得出第一帧，

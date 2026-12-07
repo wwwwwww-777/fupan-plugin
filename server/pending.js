@@ -1,19 +1,14 @@
 'use strict';
 /* list_pending 的数据入口（v0.19 阶段 2）：读会话 + 报告 + 跳过决策，返回对账结果。
- * 只读，不写决策、不写 marker；扫描 183 场会话约 1-2 秒。
+ * 只读，不写决策、不写 marker；扫描缓存由 collectBuckets 统一维护（ADR 0009）。
  * 没有 sessions 目录（云端/换机）时返回空并带 warning，而不是报错。
  */
 const fs = require('fs');
 const path = require('path');
 const { shanghaiDay } = require('./dates.js');
 const { buildCoverage, loadDecisions, addDays } = require('./coverage.js');
-const scanner = require('../tools/scan-sessions.js');
+const { defaultSessionsDir } = require('./session-source.js');
 const { collectBuckets } = require('../tools/reconcile-coverage.js');
-
-function defaultSessionsDir() {
-  if (process.env.FUPAN_SESSIONS_DIR) return process.env.FUPAN_SESSIONS_DIR;
-  return scanner.defaultSessionsDir();
-}
 
 function listPending(opts) {
   const o = opts || {};
