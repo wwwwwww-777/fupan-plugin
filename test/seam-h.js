@@ -69,6 +69,15 @@ async function main() {
   ok(r3.ok === true && r3.pushed === true, '新增交付后再次同步成功');
   ok(git(pair.origin, ['rev-list', '--count', 'main']).out === '2', 'origin 上有两个提交');
 
+  // 4b. 数据目录处于 detached HEAD（线上真实状态）：仍按 refs/heads/main 推上去
+  const det = makePair();
+  sync.syncNow(det.data, { message: 'detach base' });
+  git(det.data, ['checkout', '-q', '--detach']);
+  fs.writeFileSync(path.join(det.data, 'reports', '2026-01-24_d.json'), JSON.stringify({ id: '2026-01-24_d' }));
+  const rDet = sync.syncNow(det.data, { message: 'detached push' });
+  ok(rDet.ok === true && rDet.pushed === true, 'detached HEAD 下同步仍推到 main（' + (rDet.error || '') + '）');
+  ok(git(det.origin, ['ls-tree', '-r', '--name-only', 'main']).out.indexOf('reports/2026-01-24_d.json') >= 0, 'detached HEAD 的提交真的到了 origin/main');
+
   // 5. 状态文件：面板据此显示同步健康度
   const st = sync.readStatus(pair.data);
   ok(st && st.ok === true && typeof st.at === 'string', '.sync-status.json 记录最近一次同步结果');

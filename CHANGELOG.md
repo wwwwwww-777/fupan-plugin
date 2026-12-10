@@ -4,6 +4,12 @@
 
 ## 未发布（可移植性 + 云端同步加固 + 交付对账）
 
+- 修复数据同步在 `detached HEAD` 下永久失败：线上数据目录 `git status` 只显示
+  `HEAD (no branch)`，旧的 `git push origin HEAD` 会被 git 判成「目标不是完整 refname」
+  并永久报错，复盘只 commit 不 push（v0.17 线上实测：`committed: true, pushed: false`）。
+  改为显式 `HEAD:refs/heads/main`，与 `pull --rebase origin main` 的分支口径一致；
+  seam-h 增加 detached HEAD 回归断言（37 → 39）
+
 - Windows 本机定时任务不再直接执行 `.cmd`：Task Scheduler 的 InteractiveToken 会给
   控制台程序分配可见窗口，`<Hidden>` 只隐藏任务条目、不隐藏窗口。`install-schedule` 现在生成
   `fupan-digest.vbs`，由 GUI 子系统 `wscript.exe` 用 `Run(..., 0, True)` 隐藏启动 `.cmd`，
